@@ -2586,6 +2586,26 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // BFI and BFXIL, which is what a C bitfield assignment compiles to and what _datetime's month and
+        // day fields are stored with. A wrong insert would lose exactly those fields while the year - two
+        // plain byte stores - survived, which is the shape the datetime defect has.
+        static const uint32_t bfi[] = {0x331A1449u, 0x12140D08u, 0x2A080128u};
+        // w9 = (w1 & 0x3f) is set up by the caller; here it starts at 0x0F.
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x1000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, bfi, sizeof(bfi));
+        m.cpu.pc = base;
+        m.cpu.x[9] = 0x0F;    /* the low field already holds 15 */
+        m.cpu.x[2] = 0x2A;    /* the value to insert: 42 */
+        e2_step(&m);
+        CHECK((m.cpu.x[9] & 0xFFFFFFFFu) == 0x00000A8Fu, "bfi w9,w2,#6,#6 (got 0x%llx)",
+              (unsigned long long)(m.cpu.x[9] & 0xFFFFFFFFu));
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // CPython's tl_fma and tl_to_d as clang compiles them, all inlined into one function: the float
         // path math.sumprod uses. run(1.0, 3.0) must be 3.0; E2 reports -3.0 for the equivalent call.
         static const uint32_t tl[] = { 0x2F00E402u, 0x1E610803u, 0x1E622864u, 0x1F618C00u, 0x1E643881u, 0x1E643863u, 0x1E622802u, 0x1E612861u, 0x1E623851u, 0x1E623800u, 0x1E612843u, 0x1E712800u, 0x1E623865u, 0x1E632886u, 0x1E6338A7u, 0x1E6338D0u, 0x1E653821u, 0x1E672842u, 0x1E663A05u, 0x1E622821u, 0x1E652862u, 0x1E703883u, 0x1E612800u, 0x1E622861u, 0x1E612800u, 0x1E6028C0u, 0xD65F03C0u };
