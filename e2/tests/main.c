@@ -2586,9 +2586,10 @@ static void test_scalar_immediates(void) {
     }
 
     {
-        // Byte stores at the offsets a datetime's data array occupies - 20 through 26 past the object
-        // header. The observed split is that 20-23 come back zero while 24-26 keep their values, so the
-        // writes at those exact offsets are what to check.
+        // Byte stores at the offsets a datetime's data array actually occupies. _PyTZINFO_HEAD is
+        // PyObject_HEAD (16) + Py_hash_t hashcode (8) + char hastzinfo (1), so data starts at 25 - not the
+        // 20 I first assumed, having taken hashcode for an int. data[0..3] are 25-28 and data[4..6] are
+        // 29-31, which is the split that shows up as zeros versus values.
         e2_machine m;
         e2_machine_init(&m, 0, 1 << 20);
         const uint64_t base = 0x30000000ULL;
@@ -2597,7 +2598,7 @@ static void test_scalar_immediates(void) {
         /* strb w1, [x0, #imm] for imm = 20..26: 0x39000000 | (imm << 10) | (x0) | (w1 << 5) */
         uint32_t code[8];
         for (int k = 0; k < 7; k++) {
-            const uint32_t imm = (uint32_t)(20 + k);
+            const uint32_t imm = (uint32_t)(25 + k);
             code[k] = 0x39000000u | ((imm & 0xFFFu) << 10) | 0u | 1u;   /* Rn = x0, Rt = w1 */
         }
         code[7] = 0xD65F03C0u;
@@ -2614,10 +2615,10 @@ static void test_scalar_immediates(void) {
             e2_step(&m);
         }
         uint8_t got[8];
-        e2_memory_read(&m.mem, obj + 20, got, sizeof(got));
+        e2_memory_read(&m.mem, obj + 25, got, sizeof(got));
         int ok = 1;
         for (int k = 0; k < 7; k++) if (got[k] != (uint8_t)(0x10 + k)) ok = 0;
-        CHECK(ok, "byte stores at offsets 20..26 (got %02x %02x %02x %02x %02x %02x %02x)",
+        CHECK(ok, "byte stores at offsets 25..31 (got %02x %02x %02x %02x %02x %02x %02x)",
               got[0], got[1], got[2], got[3], got[4], got[5], got[6]);
         e2_memory_destroy(&m.mem);
     }
