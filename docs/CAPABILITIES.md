@@ -52,7 +52,9 @@ xml.etree.ElementTree  curses  curses.panel
 | 症状 | 已经确定和已经排除的 |
 | --- | --- |
 | **`awk` 的 `"cmd" \| getline` 和 `system()` 不工作** | 两者都经 `popen`，它要 `clone(CLONE_VM\|CLONE_VFORK\|SIGCHLD, stack)`。非 NULL 的栈让这条路径被当作线程，返回 `EINVAL`，于是 `system()` 返回 -1、`getline` 拿到空串。**`vfork`（58）已实现为 fork，但 busybox 走的是 clone。试过把 `CLONE_VM\|CLONE_VFORK` 当 fork 处理，进程在内核态死掉，比原来更糟，已撤回。** |
-| **`math.sumprod()` 的浮点结果符号相反** | `sumprod([1.0],[3.0])` 得 `-3.0`（qemu 是 `3.0`）、`sumprod([1.0,2.0],[3.0,4.0])` 得 `-11.0`（qemu `11.0`）、`sumprod([0.5],[4.0])` 得 `-2.0`（qemu `2.0`）。**整数路径正确**（`sumprod([1,2],[3,4])` 两侧都是 `11`），空输入两侧都是 `0`。**所以问题在浮点累加链 `tl_fma` → `dl_sum` → `tl_to_d` 里，而 `dl_mul` 和 `dl_fast_sum` 都已单独验证正确。**`dl_sum`（误差自由求和）是这条链上唯一还没单独测过的函数 |
+| **`math.sumprod()` 的浮点结果符号相反** | `sumprod([1.0],[3.0])` 得 `-3.0`（qemu 是 `3.0`）、`sumprod([1.0,2.0],[3.0,4.0])` 得 `-11.0`（qemu `11.0`）、`sumprod([0.5],[4.0])` 得 `-2.0`（qemu `2.0`）。**整数路径正确**（`sumprod([1,2],[3,4])` 两侧都是 `11`），空输入两侧都是 `0`。**所以问题在浮点累加链里。**三个构件现在都单独测过了——`dl_mul`（含非零修正项 `9.02e-19`）、`dl_fast_sum`、`dl_sum`（含 `0.1+0.2` 的非零修正项）——**全部正确**。
+
+**剩下的是 `TripleLength` 这个 24 字节结构体按值返回**：`tl_fma` 返回它、`tl_to_d` 接收它；相比之下 `DoubleLength` 只有 16 字节。**如果 24 字节的结构体返回（`sret` 指针或 `d0/d1/d2` 寄存器）处理错了，字段就会落到错的位置，而每个字段自身的算术都是对的。**
 | **`math.hypot()` 两个及以上参数返回 `nan`** | `libm.hypot` 经 ctypes 直接调用返回 5.0，**所以 musl 没坏**；`math.so` 的导入表里没有 `hypot`，**所以 `math.hypot` 从不调它**，走的是 CPython 自己的 `vector_norm`。分支已被区分开：`hypot(0,0)`、`hypot(inf,1)`、`hypot(nan,1)` 三条提前返回**全对**，只有有限值的累加路径错——而且 `hypot(3.0, 0.0)` 也错，所以只要**有第二个元素**就进那条路。**`math.dist` 是 `vector_norm` 的另一个调用方，它把范围分得更清楚：**一维得到 3.0（正确），二维得到 `nan`（错误）。**所以不是 `math.hypot` 对单个参数有提前返回——是 `vector_norm` 本身一个元素对、两个元素错。**
 
 **那个循环已经被整段验证过了**：按指令展开、用 `vec = {3, 4}`、`max = 4` 跑一遍，它交给 `sqrt` 的值**精确是 `0.390625`**，开方得 `0.625`，除以 `scale` 就是 5。**零件和组合都对。**`math_hypot` 的准备也只有十二行，逐个验证过：`fabs`、`Py_IS_NAN`、`x > max` 都对，`vector_norm(2, {3,4}, 4.0, 0)` 单独跑出精确的 `0.390625`。

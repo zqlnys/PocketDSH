@@ -2586,6 +2586,40 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // dl_sum, the error-free summation that tl_fma and tl_to_d are both built from and the one
+        // routine in math.sumprod's float path that had no check of its own. With 0.1 and 0.2 the
+        // correction term is the interesting part: the sum is not exact and the bits that fall off are
+        // what this recovers.
+        static const struct { double a, b, hi, lo; } cases[] = {
+            {1.0, 3.0, 4.0, 0.0},
+            {0.0, 3.0, 3.0, 0.0},
+            {0.1, 0.2, 0.30000000000000004, -2.7755575615628914e-17},
+        };
+        static const uint32_t dsum[] = {0x1E612802u, 0x1E603844u, 0x1E643845u,
+                                        0x1E653806u, 0x1E643827u, 0x1E6728C3u};
+        for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            e2_machine m;
+            e2_machine_init(&m, 0, 1 << 20);
+            const uint64_t base = 0x30000000ULL;
+            e2_memory_map_at(&m.mem, base, 0x1000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+            e2_memory_write(&m.mem, base, dsum, sizeof(dsum));
+            m.cpu.pc = base;
+            uint64_t ab = 0, bb = 0;
+            memcpy(&ab, &cases[i].a, 8);
+            memcpy(&bb, &cases[i].b, 8);
+            m.cpu.v[0][0] = ab;
+            m.cpu.v[1][0] = bb;
+            for (unsigned k = 0; k < 6; k++) e2_step(&m);
+            double hi = 0, lo = 0;
+            memcpy(&hi, &m.cpu.v[2][0], 8);
+            memcpy(&lo, &m.cpu.v[3][0], 8);
+            CHECK(hi == cases[i].hi && lo == cases[i].lo,
+                  "dl_sum hi/lo (got %.17g / %.17g)", hi, lo);
+            e2_memory_destroy(&m.mem);
+        }
+    }
+
+    {
         // dl_fast_sum, the compensated add the vector_norm loop uses to accumulate squares. The correction
         // term is what carries the bits the addition would otherwise drop.
         static const uint32_t fs[] = { 0x1E612802u, 0x1E623803u, 0x1E612864u };
