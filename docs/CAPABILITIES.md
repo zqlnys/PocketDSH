@@ -59,6 +59,15 @@ xml.etree.ElementTree  curses  curses.panel
 
 **更关键的一条推理：如果 `year` 到达时真的是 0，`check_date_args` 会抛 `ValueError`（`year < MINYEAR`）——但它没抛。所以参数到达是好的，零化发生在**之后**。**
 
+**而 `date`、`time`、`datetime` 三者的对照给出了最清楚的一张图：**
+
+```
+date.__reduce__()      b'\x07\xe5\x07\x0f'                     正确
+time                   11 22 33                                 正确
+datetime.__reduce__()  b'\x00\x00\x00\x00\x0b\x16!\x00\x00\x00'   只有前四个零
+```
+
+**`date` 走的是同一个 `set_date_fields`，它是对的；`time` 的时、分、秒也是对的。所以丢的恰好是 `datetime` 那四个日期字节，而写它们的函数在别处已经被验证过。剩下的是对象本身——`tp_alloc` 返回的对象，或对象在写入之后被重新初始化。**
 **而 `set_date_fields` 的整条链路——`hashcode = -1`、两次字节写、`lsr #8`、以及调用者用 `rev16` 拼回年份——在 E2 里给出正确的 `2021`。**所以存储也不是问题。**剩下的是这两者之间：`tp_alloc` 返回的对象，或对象在写入之后被重新初始化。**位置参数也一样。`datetime(2021,7,15,5,6,7)` 得到年 0、月 0、日 0，而时、分、秒正确；`datetime.date(2021,7,15)` **全对**。**已排除**：调用约定（四种形式）、`datetime.py` 包装（C 层 `__new__` 同样为零）、关键字解析器、参数是否到达（类型校验正常）、超过八个参数的调用（`snprintf` 十一个参数正确）、getter/repr（`__reduce__` 显示 `data[]` 前四字节为零）。`now()`、`strptime()`、`combine()`、`fromordinal()` 全部受影响。 |
 
 | 限制 | 原因 |
