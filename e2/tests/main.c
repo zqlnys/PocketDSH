@@ -2586,6 +2586,43 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // Byte stores at the offsets a datetime's data array occupies - 20 through 26 past the object
+        // header. The observed split is that 20-23 come back zero while 24-26 keep their values, so the
+        // writes at those exact offsets are what to check.
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        const uint64_t obj = 0x30001000ULL;
+        e2_memory_map_at(&m.mem, base, 0x2000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        /* strb w1, [x0, #imm] for imm = 20..26: 0x39000000 | (imm << 10) | (x0) | (w1 << 5) */
+        uint32_t code[8];
+        for (int k = 0; k < 7; k++) {
+            const uint32_t imm = (uint32_t)(20 + k);
+            code[k] = 0x39000000u | ((imm & 0xFFFu) << 10) | 0u | 1u;   /* Rn = x0, Rt = w1 */
+        }
+        code[7] = 0xD65F03C0u;
+        e2_memory_write(&m.mem, base, code, sizeof(code));
+        /* Fill the target with 0xAA so a lost store is visible. */
+        uint8_t fill[64];
+        for (int k = 0; k < 64; k++) fill[k] = 0xAA;
+        e2_memory_write(&m.mem, obj, fill, sizeof(fill));
+        m.cpu.pc = base;
+        m.cpu.x[0] = obj;
+        for (int k = 0; k < 7; k++) {
+            m.cpu.x[1] = (uint64_t)(0x10 + k);
+            m.cpu.pc = base + (uint64_t)k * 4;
+            e2_step(&m);
+        }
+        uint8_t got[8];
+        e2_memory_read(&m.mem, obj + 20, got, sizeof(got));
+        int ok = 1;
+        for (int k = 0; k < 7; k++) if (got[k] != (uint8_t)(0x10 + k)) ok = 0;
+        CHECK(ok, "byte stores at offsets 20..26 (got %02x %02x %02x %02x %02x %02x %02x)",
+              got[0], got[1], got[2], got[3], got[4], got[5], got[6]);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // What _datetime's set_date_fields compiles to and the caller that reads the result back: three
         // byte stores, a lsr, and rev16 to reassemble the year. run(2021, 7, 15) must give 2021 back.
         static const uint32_t setf[] = {0x92800008u, 0x39002401u, 0xF9000008u, 0x53087C28u,
