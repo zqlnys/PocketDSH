@@ -676,5 +676,16 @@ if [ -x "$ROOT/usr/bin/python3.12" ]; then
     fi
 fi
 
+# Generated arithmetic, compiled and run on both implementations. The hand-written checks cover what
+# someone thought of; this covers what a generator emitted, which is a different set.
+if [ -x tools/gen-probe.py ] && command -v clang >/dev/null 2>&1 && command -v ld.lld >/dev/null 2>&1; then
+    if timeout 400 ./tools/gen-probe.py --seed 11 --count 80 >/tmp/e2-genprobe.log 2>&1; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        printf '  FAIL gen-probe\n%s\n' "$(tail -4 /tmp/e2-genprobe.log)"
+    fi
+fi
+
 printf 'fs test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
