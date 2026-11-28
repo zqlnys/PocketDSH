@@ -15,6 +15,10 @@ import sys
 import tempfile
 
 PRELUDE = r"""
+typedef unsigned int uint32_t;
+typedef unsigned short uint16_t;
+typedef unsigned char uint8_t;
+
 static long sys_write(long fd, const void *buf, long n) {
     register long x8 __asm__("x8") = 64; register long x0 __asm__("x0") = fd;
     register const void *x1 __asm__("x1") = buf; register long x2 __asm__("x2") = n;

@@ -962,7 +962,11 @@ ldpstp:
     // not a general register. Both imm5 and imm4 carry element size and index,
     // so they have to stay outside the mask - testing them fixed the family
     // against one encoding only.
-    if ((insn & 0xFF008C00u) == 0x6E000400u) {
+    // Bits 23-21 have to be in the mask. INS (element) has them all clear and USHL - `ushl v16.2d,
+    // v16.2d, v0.2d` - has them set, and without them this handler claimed USHL and then rejected it
+    // as "invalid INS element imm5" because USHL's Rm field sits where imm5 would be. A generator
+    // produced that instruction within a hundred lines of vector code.
+    if ((insn & 0xFFE08C00u) == 0x6E000400u) {
         const unsigned imm5 = BITS(insn, 20, 16);
         const unsigned imm4 = BITS(insn, 14, 11);
         const unsigned rn_v = BITS(insn, 9, 5);
@@ -1195,6 +1199,57 @@ ldpstp:
                 const uint64_t av = ((half ? a1 : a0) >> off) & mask;
                 const uint64_t bv = ((half ? b1 : b0) >> off) & mask;
                 const uint64_t rv = (av == bv) ? mask : 0;
+                if (half) r1 = (r1 & ~(mask << off)) | (rv << off);
+                else      r0 = (r0 & ~(mask << off)) | (rv << off);
+            }
+        } else if (key == 6 || key == 38) {   // cmgt (signed) / cmhi (unsigned): per-element compare
+            // Compilers emit these for vectorised min/max and for sorting networks, and a generated
+            // hundred-line probe reached one. Same shape as cmeq below: all ones where the test holds.
+            const unsigned width = 8u << size;
+            const unsigned lanes = (q ? 128u : 64u) / width;
+            const uint64_t mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1);
+            for (unsigned i = 0; i < lanes; i++) {
+                const unsigned bit_off = i * width;
+                const int half = bit_off / 64;
+                const unsigned off = bit_off % 64;
+                const uint64_t av = ((half ? a1 : a0) >> off) & mask;
+                const uint64_t bv = ((half ? b1 : b0) >> off) & mask;
+                bool cmp;
+                if (key == 38) {
+                    cmp = av > bv;
+                } else {
+                    // signed compare: sign-extend both lanes to 64 bits
+                    const unsigned shift = 64 - width;
+                    const int64_t sa = (int64_t)(av << shift) >> shift;
+                    const int64_t sb = (int64_t)(bv << shift) >> shift;
+                    cmp = sa > sb;
+                }
+                const uint64_t rv = cmp ? mask : 0;
+                if (half) r1 = (r1 & ~(mask << off)) | (rv << off);
+                else      r0 = (r0 & ~(mask << off)) | (rv << off);
+            }
+        } else if (key == 8 || key == 40) {   // sshl / ushl: shift each lane by an amount from the other vector
+            // The shift amount is the low byte of the corresponding lane of the second source, taken as
+            // signed: positive shifts left, negative shifts right. clang produces this for a vector shift
+            // whose count is not a constant, and a generated probe reached one within a hundred lines.
+            const unsigned width = 8u << size;
+            const unsigned lanes = (q ? 128u : 64u) / width;
+            const uint64_t mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1);
+            for (unsigned i = 0; i < lanes; i++) {
+                const unsigned bit_off = i * width;
+                const int half = bit_off / 64;
+                const unsigned off = bit_off % 64;
+                const uint64_t av = ((half ? a1 : a0) >> off) & mask;
+                const uint64_t bv = ((half ? b1 : b0) >> off) & mask;
+                const int amount = (int)(int8_t)(bv & 0xFF);
+                uint64_t rv;
+                if (amount >= 0) rv = (amount >= 64) ? 0 : (av << amount);
+                else {
+                    const int right = -amount;
+                    if (right >= 64) rv = (av >> (width - 1)) & 1 ? mask : 0;
+                    else rv = av >> right;
+                }
+                rv &= mask;
                 if (half) r1 = (r1 & ~(mask << off)) | (rv << off);
                 else      r0 = (r0 & ~(mask << off)) | (rv << off);
             }

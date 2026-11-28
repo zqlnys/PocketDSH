@@ -54,6 +54,10 @@ xml.etree.ElementTree  curses  curses.panel
 | **`awk` 的 `"cmd" \| getline` 和 `system()` 不工作** | 两者都经 `popen`，它要 `clone(CLONE_VM\|CLONE_VFORK\|SIGCHLD, stack)`。非 NULL 的栈让这条路径被当作线程，返回 `EINVAL`，于是 `system()` 返回 -1、`getline` 拿到空串。**`vfork`（58）已实现为 fork，但 busybox 走的是 clone。**试过两次把 `CLONE_VM\|CLONE_VFORK` 当 fork 处理，两次都挂住**——第二次的理由是「这个模型复制地址空间而不是共享它，所以子进程碰不到父进程的栈」，纸面上成立，实测 `awk` 的 `system()` 再也不返回。**所以「复制 vs 共享」不是全部：`vfork` 的子进程被期望继承调用者的栈并在其上运行到 `exec`，而在这里那个栈属于一份父进程的帧并不指向的副本。**** |
 ## 已修复（保留原因，因为同类错误可能再出现）
 
+| **`INS`（元素）又抢走了一条指令——已修复** | 上一处修的是 `DUP` 抢 `INS`；这一处是 `INS` 自己去抢 `USHL`（`ushl v16.2d, v16.2d, v0.2d`）。`INS` 元素的 bits 23–21 恒为 0，而 `USHL` 不是，原来的遮罩不含这三位，于是 `USHL` 被当成 `INS` 再被它自己以 `invalid INS element imm5` 拒掉。**是加进生成器的一百行向量代码撞出来的。** |
+| **`cmhi` / `cmgt` / `ushl` / `sshl` 曾未实现** | 都由向量生成用例撞出来。`cmhi`/`cmgt` 按 `cmeq` 的形状实现（逐 lane 比较，成立给全一）；`ushl`/`sshl` 按 lane 取另一向量低字节作有符号移位量，正数左移、负数右移。 |
+
+
 | 症状 | 原因 |
 | --- | --- |
 | **融合乘加曾是错的，连带四个函数出错——已修复** | `FMSUB`/`FNMADD`/`FNMSUB` 的两个选择位映射错了，于是 `math.sumprod()` 的浮点结果符号相反、`log2()` 恒差 `0.0223674`、`pow()` 因此全错、`hypot()` 返回 `nan`。**判据来自编译器而不是手册**：`clang --target=aarch64-linux-gnu` 编出 `a*b+c`→`fmadd`、`-(a*b)+c`→`fmsub`、`-(a*b)-c`→`fnmadd`、`a*b-c`→`fnmsub`，写成位就是 `negate_product = bit15 XOR bit21`、`negate_addend = bit21`。**四条单指令检查 + 一条 25 条指令的链路检查固定了它**，`log2` 与 `pow` 也因此从差分套件的已知差异列表里移出 |
