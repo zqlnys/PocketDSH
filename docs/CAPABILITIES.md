@@ -77,6 +77,21 @@ xml.etree.ElementTree  curses  curses.panel
 
 ## 性能
 
+**实测的指令分布**，取自一次真实负载（`import math` 加 `sum(range(100000))`）：
+
+```
+LDR / STR   25.9%
+ADD / 逻辑   17.0%
+B           16.2%
+ADR / ADRP  15.1%
+```
+
+**前四条合计 74%，而解释器的前端门（front door）对其中三条先问一次——`LDR/STR`、`LDP/STP`、`B.cond`——再加 `add/sub immediate`、`cbz/cbnz`、逻辑移位、无条件分支，覆盖约 59% 的指令。`ADR/ADRP` 紧接在门后第一条。**
+
+**把每条指令一次的全局计数改成每批一次，实测 78 → 76 ns。**
+
+
+
 **构建机上（`-O2`，`perf-check`）：**
 
 ```
