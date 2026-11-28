@@ -2586,6 +2586,36 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // A function returning three doubles by value, and a caller that reads all three. Compiler output
+        // for `struct T { double a,b,c; }` on AArch64 puts them in d0, d1 and d2, which is the handoff
+        // math.sumprod's TripleLength goes through - and the one place left in its float path that has not
+        // been tested. g(1.0) is 1 + 2 + 3.
+        static const uint32_t f_body[] = {0x1E611002u, 0x1E602801u, 0x1E620802u, 0xD65F03C0u};
+        // g's `bl` is patched to reach f at 0x200 from a call at 0x108: (0x200-0x108)/4 = 0x3E.
+        static const uint32_t g_body[] = {0xA9BF7BFDu, 0x910003FDu, 0x9400003Eu, 0x1E612800u,
+                                          0x1E602840u, 0xA8C17BFDu, 0xD65F03C0u};
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x2000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base + 0x100, g_body, sizeof(g_body));
+        e2_memory_write(&m.mem, base + 0x200, f_body, sizeof(f_body));
+        m.cpu.pc = base + 0x100;
+        m.cpu.x[29] = base + 0x1F00;
+        m.cpu.x[30] = base + 0x1FF0;
+        m.cpu.sp = base + 0x1F00;
+        m.cpu.v[0][0] = 0x3FF0000000000000ULL;   /* 1.0 */
+        for (unsigned i = 0; i < 20; i++) {
+            e2_step(&m);
+            if (m.cpu.pc == base + 0x1FF0) break;
+        }
+        double got = 0;
+        memcpy(&got, &m.cpu.v[0][0], 8);
+        CHECK(got == 6.0, "a three-double struct returned by value (got %.17g)", got);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // dl_sum, the error-free summation that tl_fma and tl_to_d are both built from and the one
         // routine in math.sumprod's float path that had no check of its own. With 0.1 and 0.2 the
         // correction term is the interesting part: the sum is not exact and the bits that fall off are
