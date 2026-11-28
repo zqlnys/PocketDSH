@@ -68,6 +68,17 @@ datetime.__reduce__()  b'\x00\x00\x00\x00\x0b\x16!\x00\x00\x00'   只有前四�
 ```
 
 
+**六条构造路径全部失败，而 `date` 的每一条都正常：**
+
+```
+fromisoformat   前四零
+strptime        全零
+fromordinal     全零
+combine         前四零
+```
+
+**所以不是某一条构造路径的问题——是它们共用的那一个函数，即 `new_datetime_ex2` 调用 `set_date_fields` 的那一处。**
+
 **五路对照，只有一路错：**
 
 ```
