@@ -2670,6 +2670,32 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // `dup v0.2d, x0` then `ushl v3.2d, v0.2d, v3.2d` - clang's vectorised way of shifting one value by
+        // several different amounts at once, which is how puthex computes sixteen hex digits. Reading zero
+        // from all of them, as a program here did, means one of these two is wrong.
+        static const uint32_t dup_ushl[] = {0x4E080C00u, 0x6EE34403u};   /* dup v0.2d,x0 ; ushl v3.2d,v0.2d,v3.2d */
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x1000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, dup_ushl, sizeof(dup_ushl));
+        m.cpu.pc = base;
+        m.cpu.x[0] = 0xAA;
+        /* shift amounts: lane 0 = 60, lane 1 = 56, matching the constant puthex loads */
+        m.cpu.v[3][0] = 60; m.cpu.v[3][1] = 56;
+        e2_step(&m);
+        CHECK(m.cpu.v[0][0] == 0xAA && m.cpu.v[0][1] == 0xAA, "dup v0.2d,x0 (got 0x%llx 0x%llx)",
+              (unsigned long long)m.cpu.v[0][0], (unsigned long long)m.cpu.v[0][1]);
+        e2_step(&m);
+        /* 0xAA << 60 keeps the bits that do not fall off: 0xA000000000000000, and << 56 gives
+           0xAA00000000000000. Both were computed by hand wrongly the first time. */
+        CHECK(m.cpu.v[3][0] == 0xA000000000000000ULL && m.cpu.v[3][1] == 0xAA00000000000000ULL,
+              "ushl by 60 and 56 of 0xAA (got 0x%llx 0x%llx)",
+              (unsigned long long)m.cpu.v[3][0], (unsigned long long)m.cpu.v[3][1]);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // `movi v0.16b, #0x10` - a broadcast immediate into a whole SIMD register. clang uses it to step a
         // vectorised byte-fill loop, and MOVI has already been the site of one defect here (the SHLL
         // decoder claimed it), so it is worth its own check with a value that is not zero.
