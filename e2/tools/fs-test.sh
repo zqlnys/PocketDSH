@@ -682,5 +682,17 @@ if [ -x tools/gen-mem.py ] && command -v clang >/dev/null 2>&1 && command -v ld.
     fi
 fi
 
+# Two defects here were the same shape: one handler's mask omitted a bit that another encoding sets, so the
+# wrong handler claimed the instruction and produced zeros instead of an error. Neither showed up by testing
+# the instruction that was wrong - it was never executed. This reports any new overlap.
+if [ -x tools/mask-audit.py ]; then
+    if out=$(./tools/mask-audit.py 2>&1); then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        printf '  FAIL mask-audit\n%s\n' "$out"
+    fi
+fi
+
 printf 'fs test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
