@@ -55,7 +55,11 @@ xml.etree.ElementTree  curses  curses.panel
 | **融合乘加曾是错的，连带四个函数出错——已修复** | `FMSUB`/`FNMADD`/`FNMSUB` 的两个选择位映射错了，于是 `math.sumprod()` 的浮点结果符号相反、`log2()` 恒差 `0.0223674`、`pow()` 因此全错、`hypot()` 返回 `nan`。**判据来自编译器而不是手册**：`clang --target=aarch64-linux-gnu` 编出 `a*b+c`→`fmadd`、`-(a*b)+c`→`fmsub`、`-(a*b)-c`→`fnmadd`、`a*b-c`→`fnmsub`，写成位就是 `negate_product = bit15 XOR bit21`、`negate_addend = bit21`。**四条单指令检查 + 一条 25 条指令的链路检查固定了它**，`log2` 与 `pow` 也因此从差分套件的已知差异列表里移出 |
 | **`datetime.datetime` 的前三个字段恒为零** | **分界正好在第四个参数**：`datetime(2021,7,15)` 全零、`datetime(2021,7,15,11,22,33)` 得到 `0000-00-00T11:22:33`、`datetime(9999,12,31,23,59,59)` 得到 `0000-00-00T23:59:59`——**前三个字段恒零，后三个正确**。CPython 的 `new_datetime_ex2` 前七个参数是 `int year, month, day, hour, minute, second, usecond`，在 `x0`–`x6`，**所以零的是 `x0`–`x2`、对的是 `x3`–`x5`**。
 
-**3.12.13 的源码还给出一个不对称：`SET_YEAR` 是两次字节写（`data[0]`、`data[1]`），而 `SET_MONTH`/`SET_DAY` 是 `uint32` 里的**位域赋值**，编成 `bfi`。**`bfi w9,w2,#6,#6` 在 E2 里是对的**（一条单指令检查），所以那条路也排除了。位置参数也一样。`datetime(2021,7,15,5,6,7)` 得到年 0、月 0、日 0，而时、分、秒正确；`datetime.date(2021,7,15)` **全对**。**已排除**：调用约定（四种形式）、`datetime.py` 包装（C 层 `__new__` 同样为零）、关键字解析器、参数是否到达（类型校验正常）、超过八个参数的调用（`snprintf` 十一个参数正确）、getter/repr（`__reduce__` 显示 `data[]` 前四字节为零）。`now()`、`strptime()`、`combine()`、`fromordinal()` 全部受影响。 |
+**3.12.13 的源码还给出一个不对称：`SET_YEAR` 是两次字节写（`data[0]`、`data[1]`），而 `SET_MONTH`/`SET_DAY` 是 `uint32` 里的**位域赋值**，编成 `bfi`。**`bfi w9,w2,#6,#6` 在 E2 里是对的**（一条单指令检查）。
+
+**更关键的一条推理：如果 `year` 到达时真的是 0，`check_date_args` 会抛 `ValueError`（`year < MINYEAR`）——但它没抛。所以参数到达是好的，零化发生在**之后**。**
+
+**而 `set_date_fields` 的整条链路——`hashcode = -1`、两次字节写、`lsr #8`、以及调用者用 `rev16` 拼回年份——在 E2 里给出正确的 `2021`。**所以存储也不是问题。**剩下的是这两者之间：`tp_alloc` 返回的对象，或对象在写入之后被重新初始化。**位置参数也一样。`datetime(2021,7,15,5,6,7)` 得到年 0、月 0、日 0，而时、分、秒正确；`datetime.date(2021,7,15)` **全对**。**已排除**：调用约定（四种形式）、`datetime.py` 包装（C 层 `__new__` 同样为零）、关键字解析器、参数是否到达（类型校验正常）、超过八个参数的调用（`snprintf` 十一个参数正确）、getter/repr（`__reduce__` 显示 `data[]` 前四字节为零）。`now()`、`strptime()`、`combine()`、`fromordinal()` 全部受影响。 |
 
 | 限制 | 原因 |
 | --- | --- |

@@ -2586,6 +2586,35 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // What _datetime's set_date_fields compiles to and the caller that reads the result back: three
+        // byte stores, a lsr, and rev16 to reassemble the year. run(2021, 7, 15) must give 2021 back.
+        static const uint32_t setf[] = {0x92800008u, 0x39002401u, 0xF9000008u, 0x53087C28u,
+                                        0x39002802u, 0x39002008u, 0x39002C03u, 0xD65F03C0u};
+        static const uint32_t runf[] = {0xD100C3FFu, 0xA9027BFDu, 0x910083FDu, 0x2A0203E3u,
+                                        0x2A0103E2u, 0x2A0003E1u, 0x910023E0u, 0x97FFFFB9u,
+                                        0x794023E8u, 0x5AC00500u, 0xA9427BFDu, 0x9100C3FFu,
+                                        0xD65F03C0u};
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x3000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, setf, sizeof(setf));
+        e2_memory_write(&m.mem, base + 0x100, runf, sizeof(runf));
+        m.cpu.pc = base + 0x100;
+        m.cpu.sp = base + 0x2000;
+        m.cpu.x[0] = 2021;
+        m.cpu.x[1] = 7;
+        m.cpu.x[2] = 15;
+        for (unsigned i = 0; i < 40; i++) {
+            e2_step(&m);
+            if (m.cpu.pc == base + 0x2000) break;
+        }
+        CHECK((m.cpu.x[0] & 0xFFFFFFFFu) == 2021u, "set_date_fields then read back the year (got %llu)",
+              (unsigned long long)(m.cpu.x[0] & 0xFFFFFFFFu));
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // BFI and BFXIL, which is what a C bitfield assignment compiles to and what _datetime's month and
         // day fields are stored with. A wrong insert would lose exactly those fields while the year - two
         // plain byte stores - survived, which is the shape the datetime defect has.
