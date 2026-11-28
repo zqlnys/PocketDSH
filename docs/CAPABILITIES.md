@@ -68,6 +68,8 @@ datetime.__reduce__()  b'\x00\x00\x00\x00\x0b\x16!\x00\x00\x00'   只有前四�
 ```
 
 
+**一个独立复刻的结论：**把 `Include/datetime.h` 的布局和 `set_date_fields` 按源码写成一个**裸 aarch64 程序**（无 libc，`svc` 直接写 stdout），在 E2 和 qemu 上跑，**两边输出完全相同**——`year=2021 month=7 day=15 hour=11`。**所以存储逻辑本身没问题，问题在 CPython 的分配路径或它特定的构建。**
+
 **偏移我算错过一次，这里记正确的。**`_PyTZINFO_HEAD` 是 `PyObject_HEAD`(16) + `Py_hash_t hashcode`(8) + `char hastzinfo`(1)，**所以 `data` 在偏移 25**，不是我先按 `int hashcode` 算的 20。`data[0..3]` 是 25–28、`data[4..6]` 是 29–31。**在 25–31 上逐字节写七次，全部生效**——所以「某个偏移的存储失效」这条路也排除了，而**上一轮基于 20 的那个结论是错的，已被这一轮取代**。
 **`date` 走的是同一个 `set_date_fields`，它是对的；`time` 的时、分、秒也是对的。所以丢的恰好是 `datetime` 那四个日期字节，而写它们的函数在别处已经被验证过。剩下的是对象本身——`tp_alloc` 返回的对象，或对象在写入之后被重新初始化。**
 **而 `set_date_fields` 的整条链路——`hashcode = -1`、两次字节写、`lsr #8`、以及调用者用 `rev16` 拼回年份——在 E2 里给出正确的 `2021`。**所以存储也不是问题。**剩下的是这两者之间：`tp_alloc` 返回的对象，或对象在写入之后被重新初始化。**位置参数也一样。`datetime(2021,7,15,5,6,7)` 得到年 0、月 0、日 0，而时、分、秒正确；`datetime.date(2021,7,15)` **全对**。**已排除**：调用约定（四种形式）、`datetime.py` 包装（C 层 `__new__` 同样为零）、关键字解析器、参数是否到达（类型校验正常）、超过八个参数的调用（`snprintf` 十一个参数正确）、getter/repr（`__reduce__` 显示 `data[]` 前四字节为零）。`now()`、`strptime()`、`combine()`、`fromordinal()` 全部受影响。 |
