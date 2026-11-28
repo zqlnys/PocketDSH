@@ -38,7 +38,11 @@ def gen(seed, count):
     for i in range(count):
         kind = rnd.choice(["add", "sub", "mul", "div", "sdiv", "shl", "shr", "sar", "and", "orr", "eor",
                            "mulh", "neg", "clz", "rbit", "rev", "cmp", "fadd", "fmul", "fdiv", "fsqrt",
-                           "fmadd", "fmsub", "cvt", "fcmp", "fmin", "fmax"])
+                           "fmadd", "fmsub", "cvt", "fcmp", "fmin", "fmax",
+                           # The classes that have produced defects here: bitfield insert and extract, and
+                           # conditional select, which is how a compiler avoids branches.
+                           "ubfx", "sbfx", "bfi", "bfxil", "csel", "csinc", "adc", "sbc", "rev16",
+                           "mulh_s", "extend"])
         a = rnd.getrandbits(64) - (1 << 63)
         b = rnd.getrandbits(64) - (1 << 63)
         if kind in ("div", "sdiv") and b == 0:
@@ -90,6 +94,44 @@ def gen(seed, count):
         elif kind == "rbit":
             lines.append(f"  {{ unsigned long v=(unsigned long)({a}L), r=0; "
                          "for(int k=0;k<64;k++){ r=(r<<1)|(v&1); v>>=1; } puthex(r); }")
+        elif kind == "ubfx":
+            lsb = rnd.randrange(56); w = rnd.randrange(1, 64 - lsb)
+            lines.append(f"  puthex(((unsigned long)({a}L) >> {lsb}) & ((1UL << {w}) - 1));")
+        elif kind == "sbfx":
+            lsb = rnd.randrange(56); w = rnd.randrange(1, 64 - lsb)
+            lines.append("  { long v = (long)((unsigned long)(%dL) >> %d); puthex((unsigned long)"
+                     "((v & ((1L << %d) - 1)) ^ (1L << (%d - 1))) - (1L << (%d - 1))); }"
+                     % (a, lsb, w, w, w))
+        elif kind == "bfi":
+            lsb = rnd.randrange(56); w = rnd.randrange(1, 64 - lsb)
+            lines.append("  { unsigned long d = 0x0123456789ABCDEFUL, src = (unsigned long)(%dL); "
+                     "unsigned long m = ((1UL << %d) - 1) << %d; "
+                     "puthex((d & ~m) | ((src << %d) & m)); }" % (a, w, lsb, lsb))
+        elif kind == "bfxil":
+            lsb = rnd.randrange(56); w = rnd.randrange(1, 64 - lsb)
+            lines.append("  { unsigned long d = 0xFEDCBA9876543210UL, src = (unsigned long)(%dL); "
+                     "unsigned long m = (1UL << %d) - 1; "
+                     "puthex((d & ~m) | ((src >> %d) & m)); }" % (a, w, lsb))
+        elif kind == "csel":
+            lines.append(f"  puthex((long)({a}L) < (long)({b}L) ? (unsigned long)({a}L) : (unsigned long)({b}L));")
+        elif kind == "csinc":
+            lines.append(f"  puthex((long)({a}L) <= (long)({b}L) ? (unsigned long)({a}L) + 1 "
+                     f": (unsigned long)({b}L));")
+        elif kind == "adc":
+            lines.append(f"  {{ unsigned __int128 s = (unsigned __int128)(unsigned long)({a}L) + "
+                     f"(unsigned __int128)(unsigned long)({b}L); puthex((unsigned long)(s >> 64)); }}")
+        elif kind == "sbc":
+            lines.append(f"  {{ unsigned __int128 s = (unsigned __int128)(unsigned long)({a}L) - "
+                     f"(unsigned __int128)(unsigned long)({b}L); puthex((unsigned long)(s >> 64)); }}")
+        elif kind == "rev16":
+            lines.append(f"  {{ unsigned long v = (unsigned long)({a}L), r = 0; "
+                     "for (int k = 0; k < 4; k++) { unsigned long h = (v >> (16*k)) & 0xFFFF; "
+                     "r |= ((h >> 8) | ((h & 0xFF) << 8)) << (16*k); } puthex(r); }")
+        elif kind == "mulh_s":
+            lines.append(f"  puthex((unsigned long)(((__int128)(long)({a}L) * (__int128)(long)({b}L)) >> 64));")
+        elif kind == "extend":
+            sh = rnd.randrange(1, 32)
+            lines.append(f"  puthex((unsigned long)(long)(int)((int)(unsigned int)({a}L) >> {sh}));")
         elif kind == "cmp":
             lines.append(f"  putu((unsigned long)((long)({a}L) < (long)({b}L)));")
         else:
