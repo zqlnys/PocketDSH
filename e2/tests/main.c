@@ -2653,6 +2653,90 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // `movi v0.16b, #0x10` - a broadcast immediate into a whole SIMD register. clang uses it to step a
+        // vectorised byte-fill loop, and MOVI has already been the site of one defect here (the SHLL
+        // decoder claimed it), so it is worth its own check with a value that is not zero.
+        static const uint32_t movi16b[] = {0x4F00E600u};   /* movi v0.16b, #0x10 */
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x1000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, movi16b, sizeof(movi16b));
+        m.cpu.pc = base;
+        m.cpu.v[0][0] = 0; m.cpu.v[0][1] = 0;
+        e2_step(&m);
+        CHECK(m.cpu.v[0][0] == 0x1010101010101010ULL && m.cpu.v[0][1] == 0x1010101010101010ULL,
+              "movi v0.16b,#0x10 (got 0x%llx 0x%llx)",
+              (unsigned long long)m.cpu.v[0][0], (unsigned long long)m.cpu.v[0][1]);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
+        // The four instructions clang uses to vectorise a byte-fill loop, as a sequence: load a vector,
+        // add a constant to it, store the pair, advance. Testing them one at a time already passed for the
+        // store; this runs the whole loop body and checks what lands in memory.
+        //   adr x10, table / add v3.16b, v2.16b, v0.16b / add x9, x10, x8 /
+        //   stp q2, q3, [x9] / add v2.16b, v2.16b, v1.16b
+        static const uint32_t body[] = {0x4E208443u, 0xAD000D22u, 0x4E218442u};
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        const uint64_t dst  = 0x30002000ULL;
+        const uint64_t src  = 0x30003000ULL;
+        e2_memory_map_at(&m.mem, base, 0x1000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_map_at(&m.mem, dst, 0x1000, E2_PROT_READ | E2_PROT_WRITE);
+        e2_memory_map_at(&m.mem, src, 0x1000, E2_PROT_READ | E2_PROT_WRITE);
+        e2_memory_write(&m.mem, base, body, sizeof(body));
+        uint8_t zeros[64];
+        for (int k = 0; k < 64; k++) zeros[k] = 0;
+        e2_memory_write(&m.mem, dst, zeros, sizeof(zeros));
+        m.cpu.pc = base;
+        m.cpu.x[9] = dst;
+        m.cpu.v[0][0] = 0x1010101010101010ULL; m.cpu.v[0][1] = 0x1010101010101010ULL;  /* +0x10 per byte */
+        m.cpu.v[1][0] = 0x2020202020202020ULL; m.cpu.v[1][1] = 0x2020202020202020ULL;
+        m.cpu.v[2][0] = 0x0001020304050607ULL; m.cpu.v[2][1] = 0x08090A0B0C0D0E0FULL;
+        for (unsigned i = 0; i < 3; i++) e2_step(&m);
+        uint8_t got[32];
+        e2_memory_read(&m.mem, dst, got, sizeof(got));
+        /* Little-endian: v2[0] = 0x0001020304050607 lands as 07 06 .. 00, and v3 adds 0x10 to each byte. */
+        CHECK(got[0] == 0x07 && got[7] == 0x00 && got[8] == 0x0F && got[15] == 0x08 &&
+              got[16] == 0x17 && got[31] == 0x18,
+              "the vectorised fill body (got %02x %02x %02x %02x)", got[0], got[7], got[16], got[31]);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
+        // `stp q2, q3, [x9]` - a pair of SIMD registers stored together, which is what clang emits when it
+        // vectorises a byte-fill loop. If the pair is not written the array stays as it was, and every
+        // later read of it looks like a broken load.
+        static const uint32_t stpq[] = {0xAD000D22u};   /* stp q2, q3, [x9] */
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        const uint64_t dst = 0x30001000ULL;
+        e2_memory_map_at(&m.mem, base, 0x2000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, stpq, sizeof(stpq));
+        uint8_t fill[64];
+        for (int k = 0; k < 64; k++) fill[k] = 0;
+        e2_memory_write(&m.mem, dst, fill, sizeof(fill));
+        m.cpu.pc = base;
+        m.cpu.x[9] = dst;
+        m.cpu.v[2][0] = 0x1111111111111111ULL; m.cpu.v[2][1] = 0x2222222222222222ULL;
+        m.cpu.v[3][0] = 0x3333333333333333ULL; m.cpu.v[3][1] = 0x4444444444444444ULL;
+        e2_step(&m);
+        uint8_t got[32];
+        e2_memory_read(&m.mem, dst, got, sizeof(got));
+        int ok = 1;
+        for (int k = 0; k < 8; k++) if (got[k] != 0x11) ok = 0;
+        for (int k = 8; k < 16; k++) if (got[k] != 0x22) ok = 0;
+        for (int k = 16; k < 24; k++) if (got[k] != 0x33) ok = 0;
+        for (int k = 24; k < 32; k++) if (got[k] != 0x44) ok = 0;
+        CHECK(ok, "stp q2,q3 wrote all 32 bytes (first byte 0x%02x, byte 16 0x%02x)",
+              got[0], got[16]);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // INS (element): `mov v0.b[N], vM.b[K]`, a byte move between two vector registers. clang uses this
         // to assemble a datetime's date fields in a SIMD register before one store, and the four bytes it
         // writes that way are exactly the four that come back zero - while the ones written with
