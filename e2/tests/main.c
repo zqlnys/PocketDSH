@@ -2537,6 +2537,29 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // Loading and storing doubles through a pointer, which is how math_hypot fills its coordinate
+        // array and how vector_norm reads it back. Every piece of that path is verified in isolation; this
+        // is the join between them.
+        static const uint32_t ld[] = {0xFD400000u, 0xFD400401u, 0xFD000802u};
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        const uint64_t arr = 0x30001000ULL;
+        e2_memory_map_at(&m.mem, base, 0x2000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, ld, sizeof(ld));
+        const uint64_t vals[2] = {0x4008000000000000ULL, 0x4010000000000000ULL};   /* 3.0, 4.0 */
+        e2_memory_write(&m.mem, arr, vals, sizeof(vals));
+        m.cpu.pc = base;
+        m.cpu.x[0] = arr;
+        for (unsigned i = 0; i < 2; i++) e2_step(&m);
+        CHECK(m.cpu.v[0][0] == vals[0], "ldr d0 from an array (got 0x%llx)",
+              (unsigned long long)m.cpu.v[0][0]);
+        CHECK(m.cpu.v[1][0] == vals[1], "ldr d1 at an offset (got 0x%llx)",
+              (unsigned long long)m.cpu.v[1][0]);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // The whole vector_norm loop, unrolled for two coordinates and run instruction by instruction.
         // With vec = {3, 4} and max = 4 the value handed to sqrt must be 0.390625; anything else means the
         // loop itself is where math.hypot and math.dist go wrong.
