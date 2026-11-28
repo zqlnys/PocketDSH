@@ -68,6 +68,18 @@ datetime.__reduce__()  b'\x00\x00\x00\x00\x0b\x16!\x00\x00\x00'   只有前四�
 ```
 
 
+**五路对照，只有一路错：**
+
+```
+date                    b'\x07\xe5\x07\x0f'                     正确
+time  naive             b'\x0b\x16!\x00\x00\x00'                 正确
+time  aware（带 tzinfo）  b'\x0b\x16!\x00\x00\x00'                 正确
+datetime naive          b'\x00\x00\x00\x00\x0b\x16!\x00\x00\x00'   前四零
+datetime aware          b'\x00\x00\x00\x00\x0b\x16!\x00\x00\x00'   前四零
+```
+
+**`time` 的 aware 版本和 naive 一样正确，所以不是 `hastzinfo` 那条路；`date` 的四个字节全对，而它用的是同一个 `set_date_fields`。只有 `datetime` 丢它那 10 个字节里的前 4 个。**
+
 **往二进制里找过之后，`strb` 的偏移是 24、27、28、31、32、35**——与 `data` 在 25 一致（`hastzinfo` 占 24，`fold` 在 35）。**而 25、26 上没有 `strb`**，所以年份那两个字节**很可能被融合成了一次存储**。**两个裸探针排除了这条：未对齐的 `strw`/`strh` 在偏移 25 上两边一致；`type->tp_alloc` 那样的间接调用也一致。****所以「融合成未对齐存储」和「间接调用丢参数」都不是。**
 
 **范围已经精确到四个字节。**`datetime(2021, 7, 15, 11, 22, 33, fold=1)` 与 `usecond=999999` 的对照：
