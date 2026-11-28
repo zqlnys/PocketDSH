@@ -52,64 +52,12 @@ xml.etree.ElementTree  curses  curses.panel
 | 症状 | 已经确定和已经排除的 |
 | --- | --- |
 | **`awk` 的 `"cmd" \| getline` 和 `system()` 不工作** | 两者都经 `popen`，它要 `clone(CLONE_VM\|CLONE_VFORK\|SIGCHLD, stack)`。非 NULL 的栈让这条路径被当作线程，返回 `EINVAL`，于是 `system()` 返回 -1、`getline` 拿到空串。**`vfork`（58）已实现为 fork，但 busybox 走的是 clone。试过把 `CLONE_VM\|CLONE_VFORK` 当 fork 处理，进程在内核态死掉，比原来更糟，已撤回。** |
+## 已修复（保留原因，因为同类错误可能再出现）
+
+| 症状 | 原因 |
+| --- | --- |
 | **融合乘加曾是错的，连带四个函数出错——已修复** | `FMSUB`/`FNMADD`/`FNMSUB` 的两个选择位映射错了，于是 `math.sumprod()` 的浮点结果符号相反、`log2()` 恒差 `0.0223674`、`pow()` 因此全错、`hypot()` 返回 `nan`。**判据来自编译器而不是手册**：`clang --target=aarch64-linux-gnu` 编出 `a*b+c`→`fmadd`、`-(a*b)+c`→`fmsub`、`-(a*b)-c`→`fnmadd`、`a*b-c`→`fnmsub`，写成位就是 `negate_product = bit15 XOR bit21`、`negate_addend = bit21`。**四条单指令检查 + 一条 25 条指令的链路检查固定了它**，`log2` 与 `pow` 也因此从差分套件的已知差异列表里移出 |
-| **`datetime.datetime` 的前三个字段恒为零** | **分界正好在第四个参数**：`datetime(2021,7,15)` 全零、`datetime(2021,7,15,11,22,33)` 得到 `0000-00-00T11:22:33`、`datetime(9999,12,31,23,59,59)` 得到 `0000-00-00T23:59:59`——**前三个字段恒零，后三个正确**。CPython 的 `new_datetime_ex2` 前七个参数是 `int year, month, day, hour, minute, second, usecond`，在 `x0`–`x6`，**所以零的是 `x0`–`x2`、对的是 `x3`–`x5`**。
-
-**3.12.13 的源码还给出一个不对称：`SET_YEAR` 是两次字节写（`data[0]`、`data[1]`），而 `SET_MONTH`/`SET_DAY` 是 `uint32` 里的**位域赋值**，编成 `bfi`。**`bfi w9,w2,#6,#6` 在 E2 里是对的**（一条单指令检查）。
-
-**更关键的一条推理：如果 `year` 到达时真的是 0，`check_date_args` 会抛 `ValueError`（`year < MINYEAR`）——但它没抛。所以参数到达是好的，零化发生在**之后**。**
-
-**而 `date`、`time`、`datetime` 三者的对照给出了最清楚的一张图：**
-
-```
-date.__reduce__()      b'\x07\xe5\x07\x0f'                     正确
-time                   11 22 33                                 正确
-datetime.__reduce__()  b'\x00\x00\x00\x00\x0b\x16!\x00\x00\x00'   只有前四个零
-```
-
-
-**六条构造路径全部失败，而 `date` 的每一条都正常：**
-
-```
-fromisoformat   前四零
-strptime        全零
-fromordinal     全零
-combine         前四零
-```
-
-**所以不是某一条构造路径的问题——是它们共用的那一个函数，即 `new_datetime_ex2` 调用 `set_date_fields` 的那一处。**
-
-**五路对照，只有一路错：**
-
-```
-date                    b'\x07\xe5\x07\x0f'                     正确
-time  naive             b'\x0b\x16!\x00\x00\x00'                 正确
-time  aware（带 tzinfo）  b'\x0b\x16!\x00\x00\x00'                 正确
-datetime naive          b'\x00\x00\x00\x00\x0b\x16!\x00\x00\x00'   前四零
-datetime aware          b'\x00\x00\x00\x00\x0b\x16!\x00\x00\x00'   前四零
-```
-
-**`time` 的 aware 版本和 naive 一样正确，所以不是 `hastzinfo` 那条路；`date` 的四个字节全对，而它用的是同一个 `set_date_fields`。只有 `datetime` 丢它那 10 个字节里的前 4 个。**
-
-**往二进制里找过之后，`strb` 的偏移是 24、27、28、31、32、35**——与 `data` 在 25 一致（`hastzinfo` 占 24，`fold` 在 35）。**而 25、26 上没有 `strb`**，所以年份那两个字节**很可能被融合成了一次存储**。**两个裸探针排除了这条：未对齐的 `strw`/`strh` 在偏移 25 上两边一致；`type->tp_alloc` 那样的间接调用也一致。****所以「融合成未对齐存储」和「间接调用丢参数」都不是。**
-
-**范围已经精确到四个字节。**`datetime(2021, 7, 15, 11, 22, 33, fold=1)` 与 `usecond=999999` 的对照：
-
-```
-fold         1                正确   偏移 35 之后
-usecond      0f 42 3f         正确   偏移 32-34
-hour/min/sec 0b 16 21         正确   偏移 29-31
-year/month/day                零     偏移 25-28   ← 只有这四个
-```
-
-**只有偏移 25–28 失败，而那正好是 `data[0..3]`、正好是 `_PyDateTime_DATE_DATASIZE`。**而 `check_date_args` 没有抛异常，说明那时 `year >= 1`，**所以是 `tp_alloc` 那个调用之后 `year/month/day` 变成了零。**
-**一个裸程序测过「跨函数指针调用后仍使用三个局部变量」，两边都对——所以不是调用把变量清了。**
-
-**一个独立复刻的结论：**把 `Include/datetime.h` 的布局和 `set_date_fields` 按源码写成一个**裸 aarch64 程序**（无 libc，`svc` 直接写 stdout），在 E2 和 qemu 上跑，**两边输出完全相同**——`year=2021 month=7 day=15 hour=11`。**所以存储逻辑本身没问题，问题在 CPython 的分配路径或它特定的构建。**
-
-**偏移我算错过一次，这里记正确的。**`_PyTZINFO_HEAD` 是 `PyObject_HEAD`(16) + `Py_hash_t hashcode`(8) + `char hastzinfo`(1)，**所以 `data` 在偏移 25**，不是我先按 `int hashcode` 算的 20。`data[0..3]` 是 25–28、`data[4..6]` 是 29–31。**在 25–31 上逐字节写七次，全部生效**——所以「某个偏移的存储失效」这条路也排除了，而**上一轮基于 20 的那个结论是错的，已被这一轮取代**。
-**`date` 走的是同一个 `set_date_fields`，它是对的；`time` 的时、分、秒也是对的。所以丢的恰好是 `datetime` 那四个日期字节，而写它们的函数在别处已经被验证过。剩下的是对象本身——`tp_alloc` 返回的对象，或对象在写入之后被重新初始化。**
-**而 `set_date_fields` 的整条链路——`hashcode = -1`、两次字节写、`lsr #8`、以及调用者用 `rev16` 拼回年份——在 E2 里给出正确的 `2021`。**所以存储也不是问题。**剩下的是这两者之间：`tp_alloc` 返回的对象，或对象在写入之后被重新初始化。**位置参数也一样。`datetime(2021,7,15,5,6,7)` 得到年 0、月 0、日 0，而时、分、秒正确；`datetime.date(2021,7,15)` **全对**。**已排除**：调用约定（四种形式）、`datetime.py` 包装（C 层 `__new__` 同样为零）、关键字解析器、参数是否到达（类型校验正常）、超过八个参数的调用（`snprintf` 十一个参数正确）、getter/repr（`__reduce__` 显示 `data[]` 前四字节为零）。`now()`、`strptime()`、`combine()`、`fromordinal()` 全部受影响。 |
+| **`datetime` 曾丢掉年月日——已修复** | `mov v0.b[N], vM.b[K]` 这条 SIMD 字节插入被 `DUP`（元素广播）的处理器匹配走了，因为它用的遮罩 `0x9FE0FC00` 没有包含第 30 位——而 `INS` 和 `DUP` 在其余位上相同。于是那次插入被执行成「把源向量某一个字节广播到整个目标向量」，`clang` 拼日期字段用的正是这条指令，所以四个日期字节变成零，而用通用寄存器写入的三个时间字节不受影响。**修正后 `datetime(2021,7,15,11,22,33).__reduce__()` 得到 `b'\x07\xe5\x07\x0f\x0b\x16!\x00\x00\x00'`，与 qemu 一致。** 三条单指令检查固定了 `INS`（元素），文件系统套件里那条断言旧行为的用例已按它自己打印的提示移除 |
 
 | 限制 | 原因 |
 | --- | --- |

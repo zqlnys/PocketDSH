@@ -712,7 +712,12 @@ ldpstp:
     // `dup v1.8b, v0.b[5]` copies lane 5 into all eight bytes. It shares the imm5 element
     // encoding with UMOV and SMOV, and was missing entirely - a broadcast that silently
     // produced zeros rather than failing.
-    if ((insn & 0x9FE0FC00u) == 0x0E000400u) {
+    // Bit 30 has to be part of the mask. DUP (element) has it clear and INS (element) - same opcode
+    // pattern otherwise - has it set. Without it this handler claimed INS and broadcast a lane across the
+    // whole vector instead of inserting one byte, which turned `mov v0.b[1], v1.b[0]` into "v0 = v1.b[1]
+    // repeated eight times". clang assembles a datetime's date fields exactly that way, so the four date
+    // bytes came back zero while the three written from general registers survived.
+    if ((insn & 0xBFE0FC00u) == 0x0E000400u) {
         const bool q = BIT(insn, 30) != 0;
         const unsigned imm5 = BITS(insn, 20, 16);
         const unsigned rn2 = BITS(insn, 9, 5);

@@ -2653,6 +2653,32 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // INS (element): `mov v0.b[N], vM.b[K]`, a byte move between two vector registers. clang uses this
+        // to assemble a datetime's date fields in a SIMD register before one store, and the four bytes it
+        // writes that way are exactly the four that come back zero - while the ones written with
+        // `mov v0.b[N], wX` from a general register survive.
+        static const uint32_t ins[] = {0x6E030420u, 0x6E050500u};   /* mov v0.b[1],v1.b[0] ; v0.b[2],v8.b[0] */
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x1000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, ins, sizeof(ins));
+        m.cpu.pc = base;
+        m.cpu.v[0][0] = 0xAAAAAAAAAAAAAAAAULL;   /* destination bytes all 0xAA */
+        m.cpu.v[1][0] = 0x00000000000000E5ULL;   /* source byte 0 = 0xE5 */
+        m.cpu.v[8][0] = 0x0000000000000007ULL;   /* source byte 0 = 0x07 */
+        e2_step(&m);
+        e2_step(&m);
+        CHECK((m.cpu.v[0][0] & 0xFF) == 0xAA, "byte 0 untouched (got %02llx)",
+              (unsigned long long)(m.cpu.v[0][0] & 0xFF));
+        CHECK(((m.cpu.v[0][0] >> 8) & 0xFF) == 0xE5, "ins v0.b[1],v1.b[0] (got %02llx)",
+              (unsigned long long)((m.cpu.v[0][0] >> 8) & 0xFF));
+        CHECK(((m.cpu.v[0][0] >> 16) & 0xFF) == 0x07, "ins v0.b[2],v8.b[0] (got %02llx)",
+              (unsigned long long)((m.cpu.v[0][0] >> 16) & 0xFF));
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // BFI and BFXIL, which is what a C bitfield assignment compiles to and what _datetime's month and
         // day fields are stored with. A wrong insert would lose exactly those fields while the year - two
         // plain byte stores - survived, which is the shape the datetime defect has.
