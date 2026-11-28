@@ -2586,6 +2586,25 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // CPython's tl_fma and tl_to_d as clang compiles them, all inlined into one function: the float
+        // path math.sumprod uses. run(1.0, 3.0) must be 3.0; E2 reports -3.0 for the equivalent call.
+        static const uint32_t tl[] = { 0x2F00E402u, 0x1E610803u, 0x1E622864u, 0x1F618C00u, 0x1E643881u, 0x1E643863u, 0x1E622802u, 0x1E612861u, 0x1E623851u, 0x1E623800u, 0x1E612843u, 0x1E712800u, 0x1E623865u, 0x1E632886u, 0x1E6338A7u, 0x1E6338D0u, 0x1E653821u, 0x1E672842u, 0x1E663A05u, 0x1E622821u, 0x1E652862u, 0x1E703883u, 0x1E612800u, 0x1E622861u, 0x1E612800u, 0x1E6028C0u, 0xD65F03C0u };
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x2000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, tl, sizeof(tl));
+        m.cpu.pc = base;
+        m.cpu.v[0][0] = 0x3FF0000000000000ULL;   /* x = 1.0 */
+        m.cpu.v[1][0] = 0x4008000000000000ULL;   /* y = 3.0 */
+        for (unsigned i = 0; i < sizeof(tl) / sizeof(tl[0]); i++) e2_step(&m);
+        double got = 0;
+        memcpy(&got, &m.cpu.v[0][0], 8);
+        CHECK(got == 3.0, "tl_fma then tl_to_d for 1.0*3.0 (got %.17g)", got);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // A function returning three doubles by value, and a caller that reads all three. Compiler output
         // for `struct T { double a,b,c; }` on AArch64 puts them in d0, d1 and d2, which is the handoff
         // math.sumprod's TripleLength goes through - and the one place left in its float path that has not
@@ -2852,9 +2871,9 @@ static void test_scalar_immediates(void) {
         e2_memory_map_at(&m.mem, at, 0x1000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
         static const struct { uint32_t insn; double want; const char *what; } fu[] = {
             {0x1F420C20u, 3.0 * 5.0 + 2.0, "fmadd 3*5+2"},
-            {0x1F428C20u, 2.0 - 3.0 * 5.0, "fmsub: the encoding negates the product"},
-            {0x1F620C20u, 3.0 * 5.0 - 2.0, "fnmadd: the encoding subtracts the addend"},
-            {0x1F628C20u, -(3.0 * 5.0) - 2.0, "fnmsub -(3*5)-2"},
+            {0x1F428C20u, -(3.0 * 5.0) + 2.0, "fmsub: -(a*b) + c"},
+            {0x1F620C20u, -(3.0 * 5.0) - 2.0, "fnmadd: -(a*b) - c"},
+            {0x1F628C20u, 3.0 * 5.0 - 2.0, "fnmsub: a*b - c"},
         };
         for (unsigned i = 0; i < sizeof(fu) / sizeof(fu[0]); i++) {
             e2_memory_write(&m.mem, at, &fu[i].insn, 4);

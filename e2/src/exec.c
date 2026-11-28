@@ -1538,7 +1538,13 @@ not_a_shift:;
     // addition - that is the whole point of using these.
     if ((insn & 0xFF800000u) == 0x1F000000u) {
         const bool single = (BITS(insn, 23, 22) == 0);
-        const bool negate_product = BIT(insn, 15) != 0;
+        // The four forms do not map to the two bits one-to-one, which is why guessing cost two
+        // attempts. Asking the compiler settles it: a*b+c is fmadd, -(a*b)+c is fmsub, -(a*b)-c is
+        // fnmadd and a*b-c is fnmsub. Written as bits 15 and 21 that is
+        //     negate product = 15 XOR 21,   negate addend = 21
+        // Every other reading of the mnemonics - including the one this file used to have - gets at
+        // least two of the four wrong.
+        const bool negate_product = (BIT(insn, 15) != 0) != (BIT(insn, 21) != 0);
         const bool subtract = BIT(insn, 21) != 0;
         const unsigned rm = BITS(insn, 20, 16);
         const unsigned ra = BITS(insn, 14, 10);
