@@ -15,11 +15,19 @@ Exit code is 1 when a pair is new compared with the list below, so a change that
 import re
 import sys
 
-# Pairs that are deliberate, by line pair, each with the reason. Line numbers move, so this is a conversation
-# aid rather than a hard gate - a stale entry shows up as a new pair and gets looked at again.
+# Pairs that are deliberate, keyed by (mask, value) rather than by line: adding a line anywhere used to make
+# every entry stale, which turned the audit red for a change that had nothing to do with it.
 KNOWN = {
-    (310, 2910), (311, 659), (311, 2517), (312, 2851), (315, 365), (316, 2864),
-    (319, 530), (320, 2837), (659, 2517), (849, 852), (1387, 2322), (2953, 3007),
+    ((0x3B000000, 0x39000000), (0x3B000000, 0x39000000)),
+    ((0x3A000000, 0x28000000), (0x3A000000, 0x28000000)),
+    ((0xFF000010, 0x54000000), (0xFF000010, 0x54000000)),
+    ((0x1F000000, 0x11000000), (0x1F000000, 0x11000000)),
+    ((0x7E000000, 0x34000000), (0x7E000000, 0x34000000)),
+    ((0x1F000000, 0x0A000000), (0x1F000000, 0x0A000000)),
+    ((0x7C000000, 0x14000000), (0x7C000000, 0x14000000)),
+    ((0x9F3FFC00, 0x0E214800), (0x9F3FFC00, 0x0E214800)),
+    ((0x8F000400, 0x0F000400), (0x9FF80400, 0x0F000400)),
+    ((0x3B200000, 0x38000000), (0x3B200000, 0x38000000)),
 }
 
 def main():
@@ -40,7 +48,7 @@ def main():
                 pairs.append((la, lb, ma, va, mb, vb))
 
     print(f"mask-audit: {len(pats)} handlers, {len(pairs)} overlapping pairs")
-    unknown = [p for p in pairs if (p[0], p[1]) not in KNOWN]
+    unknown = [p for p in pairs if ((p[2], p[3]), (p[4], p[5])) not in KNOWN]
     for la, lb, ma, va, mb, vb in unknown:
         print(f"  NEW line {la} (0x{ma:08x} == 0x{va:08x}) vs line {lb} (0x{mb:08x} == 0x{vb:08x})")
         print(f"      one of them may be claiming the other's instructions")
