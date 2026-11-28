@@ -507,7 +507,15 @@ e2_status e2_service_syscall(e2_machine *m, e2_syscall_env *env) {
         case E2_SYS_clone: {
             // The shell uses clone(SIGCHLD, 0, ...) for fork; a NULL stack means
             // "same address space, copied". A non-NULL stack is a thread, which
-            // this model does not offer.
+            // this model does not offer - unless CLONE_VFORK is set, which is how
+            // popen() starts a shell: vfork a child that will exec immediately.
+            //
+            // Treating CLONE_VFORK as fork looked right on paper - this model copies the address space
+            // rather than sharing it, so the child cannot corrupt the parent's stack - and hung instead:
+            // awk's system() never returned, the same outcome the first attempt had. Two attempts, two
+            // hangs, and the difference between "copied" and "shared" is evidently not the whole story:
+            // a vfork child is expected to inherit the caller's stack and run on it before exec, and here
+            // that stack belongs to a copy that the parent's own frames do not refer to.
             if (a1 != 0) {
                 // A non-NULL stack means a thread. The host decides whether it can run one;
                 // when it cannot, this is EINVAL exactly as before.
