@@ -51,7 +51,7 @@ xml.etree.ElementTree  curses  curses.panel
 
 | 症状 | 已经确定和已经排除的 |
 | --- | --- |
-| **`awk` 的 `"cmd" \| getline` 和 `system()` 不工作** | 两者都经 `popen`，它要 `clone(CLONE_VM\|CLONE_VFORK\|SIGCHLD, stack)`。非 NULL 的栈让这条路径被当作线程，返回 `EINVAL`，于是 `system()` 返回 -1、`getline` 拿到空串。**`vfork`（58）已实现为 fork，但 busybox 走的是 clone。试过把 `CLONE_VM\|CLONE_VFORK` 当 fork 处理，进程在内核态死掉，比原来更糟，已撤回。** |
+| **`awk` 的 `"cmd" \| getline` 和 `system()` 不工作** | 两者都经 `popen`，它要 `clone(CLONE_VM\|CLONE_VFORK\|SIGCHLD, stack)`。非 NULL 的栈让这条路径被当作线程，返回 `EINVAL`，于是 `system()` 返回 -1、`getline` 拿到空串。**`vfork`（58）已实现为 fork，但 busybox 走的是 clone。**试过两次把 `CLONE_VM\|CLONE_VFORK` 当 fork 处理，两次都挂住**——第二次的理由是「这个模型复制地址空间而不是共享它，所以子进程碰不到父进程的栈」，纸面上成立，实测 `awk` 的 `system()` 再也不返回。**所以「复制 vs 共享」不是全部：`vfork` 的子进程被期望继承调用者的栈并在其上运行到 `exec`，而在这里那个栈属于一份父进程的帧并不指向的副本。**** |
 ## 已修复（保留原因，因为同类错误可能再出现）
 
 | 症状 | 原因 |
