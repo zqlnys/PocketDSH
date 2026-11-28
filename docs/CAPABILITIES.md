@@ -77,7 +77,9 @@ IN:
 OBJD-T: 1d0080d21e0080d2e0030091a10200d0216036911fec7c9201000014
 ```
 
-**但按地址还原之后可以自己反汇编**——`llvm-objcopy -I binary -O elf64-littleaarch64` 包一层再 `llvm-objdump -d`。**用这个办法已经认出：一次 `math.hypot(3.0, 4.0)` 运行中，`0x4000012eaf10..0x4000012f02f8` 这一段 77 个块就是 `math.so` 的 `.plt`**（全是 `adrp/ldr/br` 桩）。**所以下一次可以按地址取同一个窗口，两边逐条比。**一个已知的限制：**`math.so` 里的导入调用走 PLT 的 `b` 而不是 `bl`，所以 `E2_TRACE_CALLS` 看不到它们**，要追那部分得用 `E2_TRACE_PCS`。**已排除**：`frexp`、`ldexp`（含负指数）、`sqrt`、`fabs`、`CCMP`、`FCMP`、以及 `sqrt` 之前那三十条 Dekker 累加指令（在 E2 里精确算出 25.0）。**拿到 CPython 3.12 的源码之后，那个「第二次迭代才会碰到的东西」有了名字：**
+**但按地址还原之后可以自己反汇编**——`llvm-objcopy -I binary -O elf64-littleaarch64` 包一层再 `llvm-objdump -d`。**用这个办法已经认出：一次 `math.hypot(3.0, 4.0)` 运行中，`0x4000012eaf10..0x4000012f02f8` 这一段 77 个块就是 `math.so` 的 `.plt`**（全是 `adrp/ldr/br` 桩）。**但按地址直接比是不成立的，这一轮试过了：**E2 与 qemu 把 `math.so` 装到**不同的基址**，所以 qemu 记录里的 `0x4000012ed490` 在 E2 里根本不存在——**`E2_TRACE_PCS` 因此一次也没触发，这正是它会静默失败的样子**（它只在 `pc == from` 时开始记录，地址对不上就没有输出，而不是报错）。
+
+**所以比对之前要先拿到两边各自的模块基址**：qemu 那边可以从 PLT 桩的位置反推（这一轮推出来了），**E2 那边 `E2_TRACE_LOAD` 只打印 app 和 ld，不打印 `.so`**——这是下一步要补的一行，或者换一个不依赖绝对地址的比对方式（比如按指令序列而不是地址）。一个已知的限制：**`math.so` 里的导入调用走 PLT 的 `b` 而不是 `bl`，所以 `E2_TRACE_CALLS` 看不到它们**，要追那部分得用 `E2_TRACE_PCS`。**已排除**：`frexp`、`ldexp`（含负指数）、`sqrt`、`fabs`、`CCMP`、`FCMP`、以及 `sqrt` 之前那三十条 Dekker 累加指令（在 E2 里精确算出 25.0）。**拿到 CPython 3.12 的源码之后，那个「第二次迭代才会碰到的东西」有了名字：**
 
 ```c
 if (max == 0.0 || n <= 1) return max;      // n<=1 直接返回，所以一维正确
