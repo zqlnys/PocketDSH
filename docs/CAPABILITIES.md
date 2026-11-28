@@ -69,7 +69,15 @@ result = vector_norm(nargs, coordinates, max, found_nan);   // 再从同一个�
 
 **到这里，`vector_norm` 和它的调用方在源码层面已经没有任何一处能被单独解释成错。**剩下的可能只有「某条指令在某种操作数组合下才出错」，而那需要的是随机化对比或执行轨迹，不是继续读代码。
 
-**轨迹工具已经存在**：`E2_TRACE_CALLS=1` 记录每一次 `bl`（调用者→目标），`E2_TRACE_PCS` 记录从某个地址起的指令路径（**注释里写明就是为了与 qemu 取同一窗口对比**），`E2_TRACE_LOAD=1` 给出每个模块的装载基址（`app_bias`/`ld_bias`）。**三者合起来足以做指令级比对——这一轮把它们找出来并验证了输出格式，但还没用它们比过一个窗口。**一个已知的限制：**`math.so` 里的导入调用走 PLT 的 `b` 而不是 `bl`，所以 `E2_TRACE_CALLS` 看不到它们**，要追那部分得用 `E2_TRACE_PCS`。**已排除**：`frexp`、`ldexp`（含负指数）、`sqrt`、`fabs`、`CCMP`、`FCMP`、以及 `sqrt` 之前那三十条 Dekker 累加指令（在 E2 里精确算出 25.0）。**拿到 CPython 3.12 的源码之后，那个「第二次迭代才会碰到的东西」有了名字：**
+**轨迹工具已经存在**：`E2_TRACE_CALLS=1` 记录每一次 `bl`（调用者→目标），`E2_TRACE_PCS` 记录从某个地址起的指令路径（**注释里写明就是为了与 qemu 取同一窗口对比**），`E2_TRACE_LOAD=1` 给出每个模块的装载基址（`app_bias`/`ld_bias`）。**这一轮把 qemu 那一侧也打通了：`-d in_asm` 在这个构建里没有反汇编器，给的是原始字节**
+
+```
+IN:
+0x4000008796a4:
+OBJD-T: 1d0080d21e0080d2e0030091a10200d0216036911fec7c9201000014
+```
+
+**但按地址还原之后可以自己反汇编**——`llvm-objcopy -I binary -O elf64-littleaarch64` 包一层再 `llvm-objdump -d`。**用这个办法已经认出：一次 `math.hypot(3.0, 4.0)` 运行中，`0x4000012eaf10..0x4000012f02f8` 这一段 77 个块就是 `math.so` 的 `.plt`**（全是 `adrp/ldr/br` 桩）。**所以下一次可以按地址取同一个窗口，两边逐条比。**一个已知的限制：**`math.so` 里的导入调用走 PLT 的 `b` 而不是 `bl`，所以 `E2_TRACE_CALLS` 看不到它们**，要追那部分得用 `E2_TRACE_PCS`。**已排除**：`frexp`、`ldexp`（含负指数）、`sqrt`、`fabs`、`CCMP`、`FCMP`、以及 `sqrt` 之前那三十条 Dekker 累加指令（在 E2 里精确算出 25.0）。**拿到 CPython 3.12 的源码之后，那个「第二次迭代才会碰到的东西」有了名字：**
 
 ```c
 if (max == 0.0 || n <= 1) return max;      // n<=1 直接返回，所以一维正确
