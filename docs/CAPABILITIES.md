@@ -51,6 +51,9 @@ xml.etree.ElementTree  curses  curses.panel
 
 | 症状 | 已经确定和已经排除的 |
 | --- | --- |
+
+| **从局部数组按字节读出来是 0** | 一个裸探针：栈上 `unsigned char v[16]`，循环写入 `0xAA`（或 `i*17`）再逐个读回——**E2 全部得到 0**；而同一函数里 `unsigned short v[8]` 读回 `0xbeef` / `0x1234` 正确、`unsigned int v[4]` 读回 `1` / `4` 正确。**所以不是数组没写到，是字节宽度的读取出错。** `gen-mem` 里对 `ldrb` 的测试是通过的，差别在于这里地址由循环算出、且数组在栈上——**下一个要缩的就是这两点。** |
+
 | **`awk` 的 `"cmd" \| getline` 和 `system()` 不工作** | 两者都经 `popen`，它要 `clone(CLONE_VM\|CLONE_VFORK\|SIGCHLD, stack)`。非 NULL 的栈让这条路径被当作线程，返回 `EINVAL`，于是 `system()` 返回 -1、`getline` 拿到空串。**`vfork`（58）已实现为 fork，但 busybox 走的是 clone。**试过两次把 `CLONE_VM\|CLONE_VFORK` 当 fork 处理，两次都挂住**——第二次的理由是「这个模型复制地址空间而不是共享它，所以子进程碰不到父进程的栈」，纸面上成立，实测 `awk` 的 `system()` 再也不返回。**所以「复制 vs 共享」不是全部：`vfork` 的子进程被期望继承调用者的栈并在其上运行到 `exec`，而在这里那个栈属于一份父进程的帧并不指向的副本。**** |
 ## 已修复（保留原因，因为同类错误可能再出现）
 
