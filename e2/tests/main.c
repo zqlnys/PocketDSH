@@ -2653,6 +2653,23 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // ADR with a large positive offset: 0x10364, which is what clang emits to reach a 2 KiB static
+        // array. The fill loop's stores go through this, so if it computes the wrong address they land
+        // somewhere else and the array reads back as zero while every store instruction is correct.
+        static const uint32_t adr_big[] = {0x10081B2Au};   /* adr x10, .+0x10364 */
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x1000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, adr_big, sizeof(adr_big));
+        m.cpu.pc = base;
+        e2_step(&m);
+        CHECK(m.cpu.x[10] == base + 0x10364u, "adr x10, .+0x10364 (got 0x%llx, want 0x%llx)",
+              (unsigned long long)m.cpu.x[10], (unsigned long long)(base + 0x10364u));
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // `movi v0.16b, #0x10` - a broadcast immediate into a whole SIMD register. clang uses it to step a
         // vectorised byte-fill loop, and MOVI has already been the site of one defect here (the SHLL
         // decoder claimed it), so it is worth its own check with a value that is not zero.
