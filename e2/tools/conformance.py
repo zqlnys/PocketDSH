@@ -13,6 +13,16 @@ cases = [
     ("float-repr", lambda: repr(0.1 + 0.2)),
     ("float-round-half", lambda: round(2.5)),
     ("float-fsum", lambda: math.fsum([0.1] * 10)),
+    # These were left out while the fused multiply-add bits were wrong: log2 was off by a constant, pow
+    # inherited it, hypot and dist returned nan and sumprod negated. They agree now, so they belong here.
+    ("math-log2", lambda: math.log2(2.0)),
+    ("math-log2-half", lambda: math.log2(0.5)),
+    ("math-pow", lambda: math.pow(2.0, 10.0)),
+    ("math-hypot", lambda: math.hypot(3.0, 4.0)),
+    ("math-hypot3", lambda: math.hypot(1.0, 2.0, 2.0)),
+    ("math-dist", lambda: math.dist((0.0, 0.0), (3.0, 4.0))),
+    ("math-sumprod", lambda: math.sumprod([1.0, 2.0], [3.0, 4.0])),
+    ("math-fsum-cancel", lambda: math.fsum([1e16, 1.0, -1e16])),
     ("float-copysign", lambda: math.copysign(1, -0.0)),
     ("float-repeated-mul", lambda: functools.reduce(lambda a, _: a * 2.0, range(10), 1.0)),
     ("math-factorial", lambda: math.factorial(30) % 1000),
