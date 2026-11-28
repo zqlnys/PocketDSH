@@ -68,6 +68,18 @@ datetime.__reduce__()  b'\x00\x00\x00\x00\x0b\x16!\x00\x00\x00'   只有前四�
 ```
 
 
+**范围已经精确到四个字节。**`datetime(2021, 7, 15, 11, 22, 33, fold=1)` 与 `usecond=999999` 的对照：
+
+```
+fold         1                正确   偏移 35 之后
+usecond      0f 42 3f         正确   偏移 32-34
+hour/min/sec 0b 16 21         正确   偏移 29-31
+year/month/day                零     偏移 25-28   ← 只有这四个
+```
+
+**只有偏移 25–28 失败，而那正好是 `data[0..3]`、正好是 `_PyDateTime_DATE_DATASIZE`。**而 `check_date_args` 没有抛异常，说明那时 `year >= 1`，**所以是 `tp_alloc` 那个调用之后 `year/month/day` 变成了零。**
+**一个裸程序测过「跨函数指针调用后仍使用三个局部变量」，两边都对——所以不是调用把变量清了。**
+
 **一个独立复刻的结论：**把 `Include/datetime.h` 的布局和 `set_date_fields` 按源码写成一个**裸 aarch64 程序**（无 libc，`svc` 直接写 stdout），在 E2 和 qemu 上跑，**两边输出完全相同**——`year=2021 month=7 day=15 hour=11`。**所以存储逻辑本身没问题，问题在 CPython 的分配路径或它特定的构建。**
 
 **偏移我算错过一次，这里记正确的。**`_PyTZINFO_HEAD` 是 `PyObject_HEAD`(16) + `Py_hash_t hashcode`(8) + `char hastzinfo`(1)，**所以 `data` 在偏移 25**，不是我先按 `int hashcode` 算的 20。`data[0..3]` 是 25–28、`data[4..6]` 是 29–31。**在 25–31 上逐字节写七次，全部生效**——所以「某个偏移的存储失效」这条路也排除了，而**上一轮基于 20 的那个结论是错的，已被这一轮取代**。
