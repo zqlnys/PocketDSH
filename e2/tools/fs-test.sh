@@ -687,5 +687,16 @@ if [ -x tools/gen-probe.py ] && command -v clang >/dev/null 2>&1 && command -v l
     fi
 fi
 
+# Random store/load widths at random offsets. The datetime defect loses four bytes at one offset while the
+# bytes around them survive, so patterns of that shape are generated rather than guessed at.
+if [ -x tools/gen-mem.py ] && command -v clang >/dev/null 2>&1 && command -v ld.lld >/dev/null 2>&1; then
+    if timeout 400 ./tools/gen-mem.py --seed 21 --ops 40 >/tmp/e2-genmem.log 2>&1; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        printf '  FAIL gen-mem\n%s\n' "$(tail -6 /tmp/e2-genmem.log)"
+    fi
+fi
+
 printf 'fs test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
