@@ -87,6 +87,17 @@ OBJD-T: 1d0080d21e0080d2e0030091a10200d0216036911fec7c9201000014
 
 **那 30 条里的函数已经定位：`0x5490` 是一个函数起点**（`sub sp, sp, #0x70` 的序言，接着 `fmov x19, d0` 保存 double 参数、把位模式与 `0x7ff0000000000000` 比较），**由 `0x82cc` 调用，返回后接 `PyFloat_FromDouble`**。它前面是 `PyErr_Occurred`、`PyFloat_AsDouble`、`PyErr_NoMemory`、`_Py_Dealloc`——**一个处理 PyObject 并分配内存的函数**。
 
+**函数体读完了，形状是「带可选底数的对数」：**
+
+```
+and  x3, x19, #0x7fffffffffffffff     掩掉符号位
+cmp  x3, 0x7ff0000000000000           是不是无穷
+b.ne → cbz w2 → 若 w2 != 0，返回 NaN
+     → 否则 fcmp d0, #0.0 ; ccmp x20, #1 ; b.le → 也返回 NaN
+```
+
+**参数是 `(PyObject*, PyObject*, int, double)`，返回 `d0` 或 NaN——底数为 1 时结果无定义，正是 `math.log(x, base)` 的语义。**
+
 **所以可信的结论只有一句：E2 执行了这个函数，qemu 没有。**至于它为什么会走到那里，还不清楚——**而这正是下一步要问的，且现在有一个具体的地址可以问。**
 
 **方法上仍未解决的是记录范围对齐**（见下）。下一步要么从模块第一个执行点开始记录，要么按**相对地址序列**比而不是按集合比。
