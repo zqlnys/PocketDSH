@@ -1497,6 +1497,13 @@ e2_status e2_service_syscall(e2_machine *m, e2_syscall_env *env) {
                 e2_region *rg = &m->mem.regions[i];
                 if (rg->base + rg->size <= pbase || rg->base >= pend) continue;
                 if (pbase <= rg->base && pend >= rg->base + rg->size) rg->prot = nprot;
+                /* A partial request needs the region split in three, and that needs the pieces to share one
+                   host buffer - which e2_memory_destroy frees once per region, so a split region is freed two
+                   or three times. That is what "free(): invalid pointer" was, and it explains why three
+                   attempts failed in three different-looking ways: the third broke 259 differential cases
+                   through heap corruption, not through wrong protections. The order of work is therefore
+                   ownership first - a region needs to know whether it owns its host - and only then splitting.
+                   tests/main.c has the test that says what the resulting table should look like. */
             }
             E2_RETURN(0);
         }
