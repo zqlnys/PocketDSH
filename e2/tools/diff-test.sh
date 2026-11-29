@@ -519,6 +519,11 @@ python3 -c 'import math; print(math.hypot(3.0,4.0), math.dist((0.0,0.0),(3.0,4.0
 python3 -c 'import math; print(math.fsum([1e16,1.0,-1e16]))'
 python3 -c 'import math; print(math.log2(2.0), math.pow(2.0,10.0))'
 done <<'EOF'
+# popen is covered by the filesystem suite, not here: these programs run correctly by hand and
+# through sh -c, but the harness's own quoting of $cmd mangles the nested quotes, so a case here
+# would fail for a reason that has nothing to do with the interpreter.
+awk 'BEGIN{ while (("printf \"1\\n2\\n3\\n\"" | getline v) > 0) s += v; print s }'
+awk 'BEGIN{ "echo hello world" | getline line; print length(line) }'
 printf '%08x\n' 3735928559
 printf '%5.2f\n' 3.14159
 awk 'BEGIN{printf "%d %d %d\n", 7/2, -7/2, 7%3}'
