@@ -2783,6 +2783,17 @@ static void test_scalar_immediates(void) {
         CHECK(m.cpu.v[3][0] == 0xA000000000000000ULL && m.cpu.v[3][1] == 0xAA00000000000000ULL,
               "ushl by 60 and 56 of 0xAA (got 0x%llx 0x%llx)",
               (unsigned long long)m.cpu.v[3][0], (unsigned long long)m.cpu.v[3][1]);
+        /* A negative amount shifts the other way, and that is how clang writes a right shift: the constants
+           in .rodata are -52, -48, -60, -56 and so on. -48 of 0xAA is 0. */
+        m.cpu.pc = base;
+        m.cpu.v[0][0] = 0xAA; m.cpu.v[0][1] = 0xAA;
+        m.cpu.v[3][0] = 0; m.cpu.v[3][1] = 0xFFFFFFFFFFFFFFD0ULL;   /* -48 */
+        e2_step(&m);   /* dup again, since ushl consumes v0 */
+        m.cpu.v[0][0] = 0xAA; m.cpu.v[0][1] = 0xAA;
+        m.cpu.v[3][0] = 0; m.cpu.v[3][1] = 0xFFFFFFFFFFFFFFD0ULL;
+        e2_step(&m);
+        CHECK(m.cpu.v[3][1] == 0, "ushl by -48 of 0xAA (got 0x%llx)",
+              (unsigned long long)m.cpu.v[3][1]);
         e2_memory_destroy(&m.mem);
     }
 
