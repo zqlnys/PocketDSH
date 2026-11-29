@@ -22,14 +22,19 @@ int e2_memory_clone(const e2_memory *src, e2_memory *dst) {
         d->base = r->base;
         d->size = r->size;
         d->host = buf;
+        d->owns_host = 1;
         d->prot = r->prot;
     }
     return 0;
 }
 
 void e2_memory_destroy(e2_memory *mem) {
+    // Only the region that allocated the buffer frees it, so that a split region's pieces can share one.
+    // Both places that allocate set the flag: e2_memory_map_at and e2_memory_clone. Missing the second was
+    // how the first attempt at this leaked a whole address space per fork - one differential case went quiet,
+    // which is a small symptom for a large mistake.
     for (unsigned i = 0; i < mem->count; i++) {
-        free(mem->regions[i].host);
+        if (mem->regions[i].owns_host) free(mem->regions[i].host);
     }
     memset(mem, 0, sizeof(*mem));
 }
@@ -128,6 +133,7 @@ int e2_memory_map_at(e2_memory *mem, uint64_t base, size_t size, int prot) {
     r->size = rounded;
     r->prot = prot;
     r->host = (uint8_t *)host;
+    r->owns_host = 1;
     return 0;
 }
 

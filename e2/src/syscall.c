@@ -1496,7 +1496,36 @@ e2_status e2_service_syscall(e2_machine *m, e2_syscall_env *env) {
             for (unsigned i = 0; i < m->mem.count; i++) {
                 e2_region *rg = &m->mem.regions[i];
                 if (rg->base + rg->size <= pbase || rg->base >= pend) continue;
-                if (pbase <= rg->base && pend >= rg->base + rg->size) rg->prot = nprot;
+                const uint64_t rbase = rg->base, rend = rg->base + rg->size;
+                if (pbase <= rbase && pend >= rend) {
+                    rg->prot = nprot;
+                    continue;
+                }
+                /* A partial request splits the region in three: the head keeps the buffer and its ownership,
+                   the middle takes the new protection, the tail keeps the old. The new pieces do not own the
+                   host, which is what regions now record - without that they were freed two or three times,
+                   which is what made three earlier attempts fail in three unrelated-looking ways. */
+                const uint64_t is = pbase > rbase ? pbase : rbase;
+                const uint64_t ie = pend < rend ? pend : rend;
+                if (is >= ie) continue;
+                const int oldprot = rg->prot;
+                const uint64_t headlen = is - rbase, midlen = ie - is, taillen = rend - ie;
+                if (m->mem.count + (taillen ? 2u : 1u) > E2_MAX_REGIONS) {
+                    rg->prot = nprot;   /* no room to split; the request still has to take effect */
+                    continue;
+                }
+                uint8_t *host = rg->host;
+                rg->size = (size_t)headlen;
+                rg->prot = oldprot;
+                e2_region *mid = &m->mem.regions[m->mem.count++];
+                mid->base = is; mid->size = (size_t)midlen; mid->prot = nprot;
+                mid->host = host + headlen; mid->owns_host = 0;
+                if (taillen) {
+                    e2_region *tail = &m->mem.regions[m->mem.count++];
+                    tail->base = ie; tail->size = (size_t)taillen; tail->prot = oldprot;
+                    tail->host = host + (ie - rbase); tail->owns_host = 0;
+                }
+                m->mem.cache_index = 0xFFFFFFFFu;   /* the cache may point at a resized region */
                 /* A partial request needs the region split in three, and that needs the pieces to share one
                    host buffer - which e2_memory_destroy frees once per region, so a split region is freed two
                    or three times. That is what "free(): invalid pointer" was, and it explains why three

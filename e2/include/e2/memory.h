@@ -34,6 +34,7 @@ typedef struct {
     uint64_t base;   ///< guest base address, page aligned
     size_t size;     ///< byte length, page aligned
     uint8_t *host;   ///< host buffer backing this region
+    int owns_host;   ///< non-zero when this region is responsible for freeing `host`
     int prot;        ///< E2_PROT_* bits
 } e2_region;
 

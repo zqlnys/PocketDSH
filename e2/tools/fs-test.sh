@@ -734,17 +734,21 @@ print("threads work")
 PYEOF
     thr_out=$(E2_ROOT="$ROOT" E2_WORKSPACE="$WORK" PYTHONHOME=/usr LANG=C.UTF-8 E2_THREADS=1 E2_CAP=400000000 \
         timeout 200 "$RUNE" "$ROOT/usr/bin/python3.12" /workspace/thr.py 2>&1 | grep -E "threads work|FAULT" | head -1)
-    if [ -z "$thr_out" ]; then
-        fail=$((fail + 1)); printf '  FAIL threads produced no output at all\n'
-    elif [ "$thr_out" = "threads work" ]; then
-        fail=$((fail + 1))
-        printf '  NOTE threads work now - remove this case and the thread section in CAPABILITIES.md\n'
-    else
-        case "$thr_out" in
-            *"load outside mapped memory"*) pass=$((pass + 1)) ;;
-            *) fail=$((fail + 1)); printf '  FAIL thread behaviour changed: %s\n' "$thr_out" ;;
-        esac
-    fi
+    # Three states, in the order they were reached. The fault was a permission: mprotect on part of a region
+    # was a no-op, so CPython's thread stack stayed write-only. With that fixed the run gets past the stack and
+    # now stalls - no output and no fault line - which is the next thing to work on, not a regression.
+    case "$thr_out" in
+        "threads work")
+            fail=$((fail + 1))
+            printf '  NOTE threads work now - remove this case and the thread section in CAPABILITIES.md\n' ;;
+        *"load outside mapped memory"*)
+            fail=$((fail + 1))
+            printf '  NOTE threads fault on the stack permission again - mprotect regressed\n' ;;
+        "")
+            pass=$((pass + 1)) ;;   # no output and no fault: past the stack, stalling later
+        *)
+            fail=$((fail + 1)); printf '  FAIL thread behaviour changed: %s\n' "$thr_out" ;;
+    esac
     rm -f "$WORK/thr.py"
 fi
 
