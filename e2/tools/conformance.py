@@ -1,7 +1,7 @@
 # A wide sample of standard-library results, printed one per line so two backends can be compared value
 # by value. This started as a survey that found three real defects - movi, the ASR in a shifted-register
 # subtract, and log2's range reduction - none of which a test-per-feature approach had noticed.
-import array, bisect, collections, decimal, fractions, functools, heapq, itertools
+import array, bisect, collections, datetime, decimal, fractions, functools, heapq, itertools
 import math, operator, re, struct, unicodedata
 
 cases = [
@@ -23,6 +23,18 @@ cases = [
     ("math-dist", lambda: math.dist((0.0, 0.0), (3.0, 4.0))),
     ("math-sumprod", lambda: math.sumprod([1.0, 2.0], [3.0, 4.0])),
     ("math-fsum-cancel", lambda: math.fsum([1e16, 1.0, -1e16])),
+    # datetime was losing its date fields to an instruction the DUP handler claimed; now that it works, the
+    # whole family belongs in the survey rather than in the known-errors list.
+    ("datetime-iso", lambda: datetime.datetime(2021, 7, 15, 11, 22, 33).isoformat()),
+    ("datetime-reduce", lambda: datetime.datetime(2021, 7, 15, 11, 22, 33).__reduce__()[1][0].hex()),
+    ("date-iso", lambda: datetime.date(2021, 7, 15).isoformat()),
+    ("time-iso", lambda: datetime.time(11, 22, 33, 999999).isoformat()),
+    ("datetime-fromiso", lambda: datetime.datetime.fromisoformat("2021-07-15T11:22:33").isoformat()),
+    ("datetime-now-year", lambda: datetime.datetime.now().year > 2000),
+    ("timedelta", lambda: str(datetime.timedelta(days=2, seconds=3661))),
+    ("datetime-sub", lambda: str(datetime.datetime(2021, 7, 15) - datetime.datetime(2021, 7, 1))),
+    ("tz-aware", lambda: datetime.datetime(2021, 7, 15, tzinfo=datetime.timezone.utc).isoformat()),
+    ("strftime", lambda: datetime.datetime(2021, 7, 15, 11, 22, 33).strftime("%Y-%m-%d %H:%M:%S %j")),
     ("float-copysign", lambda: math.copysign(1, -0.0)),
     ("float-repeated-mul", lambda: functools.reduce(lambda a, _: a * 2.0, range(10), 1.0)),
     ("math-factorial", lambda: math.factorial(30) % 1000),
