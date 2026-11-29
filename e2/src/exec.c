@@ -1290,7 +1290,7 @@ ldpstp:
                 if (half) r1 = (r1 & ~(mask << off)) | (rv << off);
                 else      r0 = (r0 & ~(mask << off)) | (rv << off);
             }
-        } else if (key == 6 || key == 38) {   // cmgt (signed) / cmhi (unsigned): per-element compare
+        } else if (key == 6 || key == 7 || key == 38 || key == 39) {   // cmgt / cmge / cmhi / cmhs
             // Compilers emit these for vectorised min/max and for sorting networks, and a generated
             // hundred-line probe reached one. Same shape as cmeq below: all ones where the test holds.
             const unsigned width = 8u << size;
@@ -1302,15 +1302,20 @@ ldpstp:
                 const unsigned off = bit_off % 64;
                 const uint64_t av = ((half ? a1 : a0) >> off) & mask;
                 const uint64_t bv = ((half ? b1 : b0) >> off) & mask;
+                // key 6 cmgt, 7 cmge, 38 cmhi, 39 cmhs: the low bit of the opcode means "or equal",
+                // and the U bit selects unsigned. Getting the two apart matters because `d >= 10`
+                // compiles to cmhs, and without it the select picks the wrong branch for the digits
+                // that are exactly ten or above.
+                const bool or_equal = (key == 7 || key == 39);
+                const bool unsigned_cmp = (key == 38 || key == 39);
                 bool cmp;
-                if (key == 38) {
-                    cmp = av > bv;
+                if (unsigned_cmp) {
+                    cmp = or_equal ? (av >= bv) : (av > bv);
                 } else {
-                    // signed compare: sign-extend both lanes to 64 bits
                     const unsigned shift = 64 - width;
                     const int64_t sa = (int64_t)(av << shift) >> shift;
                     const int64_t sb = (int64_t)(bv << shift) >> shift;
-                    cmp = sa > sb;
+                    cmp = or_equal ? (sa >= sb) : (sa > sb);
                 }
                 const uint64_t rv = cmp ? mask : 0;
                 if (half) r1 = (r1 & ~(mask << off)) | (rv << off);
