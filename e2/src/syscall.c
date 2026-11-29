@@ -1494,9 +1494,10 @@ e2_status e2_service_syscall(e2_machine *m, e2_syscall_env *env) {
                 e2_region *rg = &m->mem.regions[i];
                 if (rg->base + rg->size <= pbase || rg->base >= pend) continue;
                 /* Only a region entirely inside the request is changed. A partial overlap would need the
-                   region split in two, and clearing the protection on the whole thing - which the first
-                   attempt did - takes read permission away from pages the guest never mentioned: that turned
-                   a thread-stack fault into a store fault on the program's own data at 0x420d30. */
+                   region split in three, and two attempts at that went wrong in different ways - clearing the
+                   whole region's protection turned the thread-stack fault into a store fault at 0x420d30, and
+                   appending the split pieces hung the run outright. Left as it is until there is a test that
+                   can tell the split is right, rather than folding it in against a hang. */
                 if (pbase <= rg->base && pend >= rg->base + rg->size) {
                     rg->prot = nprot;
                 }
