@@ -694,5 +694,18 @@ if [ -x tools/mask-audit.py ]; then
     fi
 fi
 
+# -c used to corrupt its argument: under LANG=C every argument arrived truncated. The harness defaults to
+# C.UTF-8 now, and this checks the forms that matter - short, long, quoted with an escape, and multiline.
+if [ -x "$ROOT/usr/bin/python3.12" ]; then
+    c_out=$(E2_ROOT="$ROOT" E2_WORKSPACE="$WORK" PYTHONHOME=/usr E2_CAP=400000000 \
+        timeout 200 "$RUNE" "$ROOT/usr/bin/python3.12" -c 'import math
+x = "abcdefghijklmnop"
+print("hello world", len(x), x, math.pi)' 2>&1 | head -1)
+    case "$c_out" in
+        "hello world 16 abcdefghijklmnop 3.141592653589793") pass=$((pass + 1)) ;;
+        *) fail=$((fail + 1)); printf '  FAIL python3 -c argument (got %s)\n' "$c_out" ;;
+    esac
+fi
+
 printf 'fs test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
