@@ -230,4 +230,12 @@ cd ..
 
 **而顺着这条线索查下去，真正的原因**不在 `clone`**：`E2_TRACE_ALL` 显示 `popen` 在 `clone` 之前先调 `ioctl(1, TIOCGWINSZ)`，而它当时返回 `ENOTTY`。**试过实现 `TIOCGWINSZ`（返回 24×80）——**8 条文件系统用例立刻变红**，所以撤回了。**原因很清楚：non-tty 上回一个窗口大小，程序就会以为自己是终端并去走终端专用的行为。**`ENOTTY` 在这里是**正确答案**，不是缺口。**
 
-**而 `system()` 在 `ioctl` 返回 `ENOTTY` 之后仍然不 spawn——所以 busybox 在 fork 之前另有判断。**这才是下一个要看的，而不是 `clone`，也不该靠伪造终端来绕过。**
+**`E2_TRACE_ALL` 把确切的那一次调用抓出来了：**
+
+```
+sys 220 a0=0x4111 a1=0x7ffff120 a2=0x521fc0 -> -22
+```
+
+**220 是 `clone`，`0x4111` = `CLONE_VM | CLONE_VFORK | CLONE_SIGHAND | SIGCHLD`，栈指针非 NULL，**返回 `-22`（`EINVAL`）**。**
+
+**所以 `ioctl` 那条只是沿途的一次调用，真正失败的是这一次 `clone`——而它失败的原因正是模型不提供「非 NULL 栈」这种形式。**前三次的方向没错，错的是我对「为什么会挂」的解释（见上一轮那行 `pc=0x7ffff130`）。**
