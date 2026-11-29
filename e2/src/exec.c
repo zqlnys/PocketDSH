@@ -992,6 +992,34 @@ ldpstp:
         return E2_OK;
     }
 
+    // --- SIMD: NEG (vector negate) ---
+    // `neg v19.2d, v19.2d` - subtract each lane from zero. It is in the two-register miscellaneous group
+    // with MVN and CNT, and the three of them differ only in the opcode and the U bit, so the mask has to
+    // leave out the size field as well: bits 23-21 vary with the lane width.
+    if ((insn & 0xBF1FFC00u) == 0x2E00B800u) {
+        const bool q = BIT(insn, 30) != 0;
+        const unsigned size = BITS(insn, 23, 22);
+        const unsigned rn2 = BITS(insn, 9, 5);
+        const unsigned rd = BITS(insn, 4, 0);
+        const unsigned width = 8u << size;
+        const unsigned lanes = (q ? 128u : 64u) / width;
+        const uint64_t mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1);
+        uint64_t r[2] = {0, 0};
+        for (unsigned i = 0; i < lanes; i++) {
+            const unsigned bit = i * width;
+            const int half = bit / 64;
+            const unsigned off = bit % 64;
+            const uint64_t v = (cpu->v[rn2][half] >> off) & mask;
+            const uint64_t rv = (0 - v) & mask;
+            r[half] |= rv << off;
+        }
+        cpu->v[rd][0] = r[0];
+        cpu->v[rd][1] = q ? r[1] : 0;
+        cpu->pc = next_pc;
+        machine->instructions++;
+        return E2_OK;
+    }
+
     // --- SIMD: SADDW / UADDW / SSUBW / USUBW (widening add and subtract) ---
     // Two lanes of the destination, each the sum or difference of a wide lane of the first source and a
     // narrow lane of the second, widened. The "2" forms take the upper half of the narrow source, which is
