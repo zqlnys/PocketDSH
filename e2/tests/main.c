@@ -2670,6 +2670,77 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // CMHI - per-lane unsigned greater-than, all ones where it holds. Implemented earlier this session
+        // and never checked against a worked example, and the vectorised puthex uses four of them.
+        static const uint32_t cmhi[] = {0x6EA13440u};   /* cmhi v0.4s, v2.4s, v1.4s */
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x1000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, cmhi, sizeof(cmhi));
+        m.cpu.pc = base;
+        /* lanes: v2 = {5, 1, 0xFFFFFFFF, 0}, v1 = {3, 3, 0, 1} */
+        m.cpu.v[2][0] = 0x0000000100000005ULL;
+        m.cpu.v[2][1] = 0x00000000FFFFFFFFULL;
+        m.cpu.v[1][0] = 0x0000000300000003ULL;
+        m.cpu.v[1][1] = 0x0000000100000000ULL;
+        e2_step(&m);
+        /* lane 0 is the low 32 bits: 5 > 3 holds there and 1 > 3 does not, so the low half is all ones */
+        const uint64_t want0 = 0x00000000FFFFFFFFULL;
+        CHECK(m.cpu.v[0][0] == want0, "cmhi v0.4s,v2.4s,v1.4s low pair (got 0x%llx want 0x%llx)",
+              (unsigned long long)m.cpu.v[0][0], (unsigned long long)want0);
+        /* high pair: 0xFFFFFFFF > 0 yes, 0 > 1 no */
+        CHECK(m.cpu.v[0][1] == 0x00000000FFFFFFFFULL, "cmhi high pair (got 0x%llx want 0x00000000ffffffff)",
+              (unsigned long long)m.cpu.v[0][1]);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
+        // BSL and BIF - the bitwise select group, which is how a compiler turns a per-byte choice into one
+        // instruction. The vectorised puthex uses them to pick between '0'+d and 'a'+d-10, and a program that
+        // prints zeroes calls puthex and nothing else unusual, so these are what to test.
+        //   BSL Vd = (Vd & Vn) | (~Vd & Vm)
+        //   BIF Vd = Vd ^ (Vn ^ Vd) & ~Vm     i.e. where Vm is 0 take Vn, else keep Vd
+        static const uint32_t bsl[] = {0x6E661C61u};   /* bsl v1.16b, v3.16b, v6.16b */
+        static const uint32_t bif[] = {0x6EE51E22u};   /* bif v2.16b, v17.16b, v5.16b */
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x1000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, bsl, sizeof(bsl));
+        m.cpu.pc = base;
+        m.cpu.v[1][0] = 0xF0F0F0F0F0F0F0F0ULL;   /* Vd */
+        m.cpu.v[1][1] = 0x0F0F0F0F0F0F0F0FULL;
+        m.cpu.v[3][0] = 0xFFFF0000FFFF0000ULL;   /* Vn */
+        m.cpu.v[3][1] = 0xFFFF0000FFFF0000ULL;
+        m.cpu.v[6][0] = 0x00FF00FF00FF00FFULL;   /* Vm */
+        m.cpu.v[6][1] = 0x00FF00FF00FF00FFULL;
+        e2_step(&m);
+        const uint64_t want0 = (0xF0F0F0F0F0F0F0F0ULL & 0xFFFF0000FFFF0000ULL) |
+                               (~0xF0F0F0F0F0F0F0F0ULL & 0x00FF00FF00FF00FFULL);
+        const uint64_t want1 = (0x0F0F0F0F0F0F0F0FULL & 0xFFFF0000FFFF0000ULL) |
+                               (~0x0F0F0F0F0F0F0F0FULL & 0x00FF00FF00FF00FFULL);
+        CHECK(m.cpu.v[1][0] == want0 && m.cpu.v[1][1] == want1,
+              "bsl v1.16b,v3.16b,v6.16b (got 0x%llx 0x%llx want 0x%llx 0x%llx)",
+              (unsigned long long)m.cpu.v[1][0], (unsigned long long)m.cpu.v[1][1],
+              (unsigned long long)want0, (unsigned long long)want1);
+        e2_memory_write(&m.mem, base, bif, sizeof(bif));
+        m.cpu.pc = base;
+        m.cpu.v[2][0] = 0xF0F0F0F0F0F0F0F0ULL;
+        m.cpu.v[2][1] = 0xF0F0F0F0F0F0F0F0ULL;
+        m.cpu.v[17][0] = 0xAAAAAAAAAAAAAAAAULL;
+        m.cpu.v[17][1] = 0xAAAAAAAAAAAAAAAAULL;
+        m.cpu.v[5][0] = 0xFF00FF00FF00FF00ULL;
+        m.cpu.v[5][1] = 0xFF00FF00FF00FF00ULL;
+        e2_step(&m);
+        const uint64_t bwant0 = 0xF0F0F0F0F0F0F0F0ULL ^
+                                ((0xAAAAAAAAAAAAAAAAULL ^ 0xF0F0F0F0F0F0F0F0ULL) & ~0xFF00FF00FF00FF00ULL);
+        CHECK(m.cpu.v[2][0] == bwant0, "bif v2.16b,v17.16b,v5.16b (got 0x%llx want 0x%llx)",
+              (unsigned long long)m.cpu.v[2][0], (unsigned long long)bwant0);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // `dup v0.2d, x0` then `ushl v3.2d, v0.2d, v3.2d` - clang's vectorised way of shifting one value by
         // several different amounts at once, which is how puthex computes sixteen hex digits. Reading zero
         // from all of them, as a program here did, means one of these two is wrong.
