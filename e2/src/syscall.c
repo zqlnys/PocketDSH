@@ -1480,10 +1480,13 @@ e2_status e2_service_syscall(e2_machine *m, e2_syscall_env *env) {
             // check consults, so a program that maps PROT_NONE and then mprotect()s it to read-write kept a
             // region the model considered write-only, and every read of it faulted.
             //
-            // That is exactly what CPython does with the stack it gives a new thread: mmap(PROT_NONE), then
-            // mprotect(RW) for all but a guard page. The thread then reads its own stack and dies with
-            // "load outside mapped memory" at an address that really was mapped - four rounds of looking at
-            // address arithmetic for what was a permission.
+            // Only a request that covers a region whole is applied. Splitting a region in three for a partial
+            // request was written and withdrawn three times: clearing the whole region's protection turned a
+            // thread-stack fault into a store fault, appending the split pieces hung the run, and the version
+            // that passed its own test took the differential suite from 392 cases agreeing to 259 differing.
+            // A test that judges the split on one shape is not evidence that it is right on the shapes the
+            // suite covers; what is needed is a way to check the region table itself, not one program's
+            // behaviour.
             int nprot = 0;
             if ((a2 & 0x1) != 0) nprot |= E2_PROT_READ;
             if ((a2 & 0x2) != 0) nprot |= E2_PROT_WRITE;
@@ -1493,14 +1496,7 @@ e2_status e2_service_syscall(e2_machine *m, e2_syscall_env *env) {
             for (unsigned i = 0; i < m->mem.count; i++) {
                 e2_region *rg = &m->mem.regions[i];
                 if (rg->base + rg->size <= pbase || rg->base >= pend) continue;
-                /* Only a region entirely inside the request is changed. A partial overlap would need the
-                   region split in three, and two attempts at that went wrong in different ways - clearing the
-                   whole region's protection turned the thread-stack fault into a store fault at 0x420d30, and
-                   appending the split pieces hung the run outright. Left as it is until there is a test that
-                   can tell the split is right, rather than folding it in against a hang. */
-                if (pbase <= rg->base && pend >= rg->base + rg->size) {
-                    rg->prot = nprot;
-                }
+                if (pbase <= rg->base && pend >= rg->base + rg->size) rg->prot = nprot;
             }
             E2_RETURN(0);
         }
