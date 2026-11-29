@@ -169,6 +169,11 @@ typedef struct {
     /// host decides where the child runs. Returns the child pid in the parent,
     /// 0 in the child's own image, or a negative errno.
     long (*fork)(void *ctx, const e2_machine *parent);
+    /// CLONE_VFORK with a stack: a child that runs on `stack`, where the caller has pushed what it expects
+    /// the child to run. Distinct from fork, which keeps the parent's stack, and from thread, which shares
+    /// memory - popen needs a copied address space *and* the given stack. Optional; without it this form
+    /// returns EINVAL as before.
+    long (*vfork)(void *ctx, const e2_machine *parent, uint64_t stack);
     /// Creates a thread: same address space, new CPU state, entry at `pc`, stack at `sp`.
     /// Returns the new thread's id for the child, or a negative errno. Optional - a host
     /// that cannot run threads simply leaves it NULL and clone() reports EINVAL as before.

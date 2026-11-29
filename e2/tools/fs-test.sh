@@ -707,5 +707,20 @@ print("hello world", len(x), x, math.pi)' 2>&1 | head -1)
     esac
 fi
 
+# popen, which was the last known difference: awk's system() and "cmd" | getline both need
+# clone(CLONE_VM|CLONE_VFORK) with a stack. Both are checked here so the fix cannot quietly go away.
+if [ -x "$ROOT/bin/busybox" ]; then
+    sys_out=$(E2_ROOT="$ROOT" E2_WORKSPACE="$WORK" \
+        timeout 120 "$RUNE" "$ROOT/bin/busybox" awk 'BEGIN{ r = system("exit 3"); print "rc", r }' 2>&1 | head -1)
+    gl_out=$(E2_ROOT="$ROOT" E2_WORKSPACE="$WORK" \
+        timeout 120 "$RUNE" "$ROOT/bin/busybox" awk 'BEGIN{ "echo A" | getline v; print v }' 2>&1 | head -1)
+    if [ "$sys_out" = "rc 3" ] && [ "$gl_out" = "A" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        printf '  FAIL popen (system: "%s", getline: "%s")\n' "$sys_out" "$gl_out"
+    fi
+fi
+
 printf 'fs test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

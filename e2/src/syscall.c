@@ -516,6 +516,13 @@ e2_status e2_service_syscall(e2_machine *m, e2_syscall_env *env) {
             // hangs, and the difference between "copied" and "shared" is evidently not the whole story:
             // a vfork child is expected to inherit the caller's stack and run on it before exec, and here
             // that stack belongs to a copy that the parent's own frames do not refer to.
+            // CLONE_VFORK with a stack is what popen uses, and it is not a thread: the child runs on the
+            // given stack, pops a function and an argument from it, and execs. Routed to fork it got a
+            // copied address space but kept the parent's stack pointer, so the pop read the wrong words -
+            // that is why two earlier attempts hung. The stack has to be handed over as well.
+            if ((a0 & 0x4000u) != 0 && a1 != 0 && env->vfork != NULL) {
+                E2_RETURN(env->vfork(env->ctx, m, a1));
+            }
             if (a1 != 0) {
                 // A non-NULL stack means a thread. The host decides whether it can run one;
                 // when it cannot, this is EINVAL exactly as before.

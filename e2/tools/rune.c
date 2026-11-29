@@ -1905,6 +1905,10 @@ static long p_futex_wake(void *ctx, uint64_t addr, uint64_t count) {
     return woken;
 }
 
+// The stack a vfork-style child must run on, or 0 to keep the parent's. Set by p_fork's caller through the
+// clone handler; a plain fork leaves it 0.
+static uint64_t g_vfork_stack = 0;
+static long p_vfork(void *ctx, const e2_machine *parent, uint64_t stack);
 static long p_fork(void *ctx, const e2_machine *parent) {
     proc_t *self = ctx;
     const int slot = proc_slot();
@@ -1927,11 +1931,23 @@ static long p_fork(void *ctx, const e2_machine *parent) {
     // The child's fork() returns 0; the parent's return value is written by the
     // syscall layer after this callback returns.
     c->m.cpu.x[0] = 0;
+    // CLONE_VFORK: the child runs on the stack it was given, which is where the caller pushed the function
+    // and argument it expects the child to pop. Without this the child reads the parent's stack instead.
+    if (g_vfork_stack != 0) c->m.cpu.sp = g_vfork_stack;
     if (getenv("E2_TRACE_PROC"))
         fprintf(stderr, "[fork] parent=%d child=%d pc=0x%llx sp=0x%llx regions=%u\n",
                 self->pid, c->pid, (unsigned long long)c->m.cpu.pc,
                 (unsigned long long)c->m.cpu.sp, c->m.mem.count);
     return c->pid;
+}
+
+// The same as fork, but the child is put on `stack` - which is where a vfork caller has pushed the function
+// and argument it expects the child to pop.
+static long p_vfork(void *ctx, const e2_machine *parent, uint64_t stack) {
+    g_vfork_stack = stack;
+    const long r = p_fork(ctx, parent);
+    g_vfork_stack = 0;
+    return r;
 }
 
 // Build a fresh address space for `path` and lay out argv/envp from the OLD
@@ -2290,7 +2306,7 @@ static int run_proc(int idx) {
     long spent = 0;
     e2_syscall_env env = {.exit = p_exit, .files = &FS, .ctx = p,
                           .fork = p_fork,
-                          .execve = p_execve, .wait4 = p_wait4};
+                          .execve = p_execve, .wait4 = p_wait4, .vfork = p_vfork};
     // Threads are opt-in, and off by default, because a half-working one is worse than none:
     // clone() without a thread callback returns EINVAL and a program reports the failure,
     // while a thread that is created but cannot make progress hangs instead. E2 has no futex,

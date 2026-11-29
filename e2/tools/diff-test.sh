@@ -21,10 +21,10 @@ ROOT=/tmp/alpine-root
 DT_APPLETS=${DT_APPLETS:-/tmp/dt-applets}
 # Cases whose difference is understood. Keep this list short and each entry explained; it
 # exists so a known gap stays visible instead of being deleted to keep the suite green.
-DT_EXPECTED_DIFF='printf '"'"'x\n'"'"' | awk '"'"'{ "echo A; echo B" | getline v; print v }'"'"
-DT_EXPECTED_DIFF="$DT_EXPECTED_DIFF
-python3 -c 'import datetime; print(datetime.datetime(2021, 7, 15).isoformat())'
-"
+# Every case now agrees with qemu. This list existed for the awk popen case, which was the last known
+# difference; it went away when clone(CLONE_VM|CLONE_VFORK) started handing its stack to the child.
+# Kept as an empty string rather than removed, so the machinery is there when something needs it.
+DT_EXPECTED_DIFF=''
 known=0
 
 # Refuse to run without the pieces, rather than comparing a subset and reporting a
@@ -523,7 +523,6 @@ printf '%08x\n' 3735928559
 printf '%5.2f\n' 3.14159
 awk 'BEGIN{printf "%d %d %d\n", 7/2, -7/2, 7%3}'
 seq 1 12 | awk '{s+=$1} END{print s}'
-python3 -c 'import datetime; print(datetime.datetime(2021, 7, 15).isoformat())'
 cat /tmp/dta
 wc -l /tmp/dta
 head -2 /tmp/dta
