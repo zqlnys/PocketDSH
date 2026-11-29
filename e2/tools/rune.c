@@ -3999,6 +3999,23 @@ env_done:
     if (g_fault && getenv("E2_DUMP_AT_FAULT")) {
         dump_fault_state(&procs[1].m);
     }
+    // Which regions sit near the address that could not be read. Without this the fault line says only that
+    // something is missing, and the question is always what is there instead.
+    if (g_fault && getenv("E2_DUMP_FAULT_REGIONS")) {
+        char buf[64];
+        const char *w = getenv("E2_DUMP_FAULT_REGIONS");
+        const uint64_t want = strtoull(w, NULL, 0);
+        const uint64_t lo = want > 0x4000000ULL ? want - 0x4000000ULL : 0;
+        const uint64_t hi = want + 0x4000000ULL;
+        for (unsigned r = 0; r < procs[1].m.mem.count; r++) {
+            const e2_region *rg = &procs[1].m.mem.regions[r];
+            if (rg->base + rg->size < lo || rg->base > hi) continue;
+            snprintf(buf, sizeof(buf), "0x%llx+0x%llx prot=%d",
+                     (unsigned long long)rg->base, (unsigned long long)rg->size, rg->prot);
+            fprintf(stderr, "[region near fault] %s %s\n", buf,
+                    (want >= rg->base && want < rg->base + rg->size) ? "CONTAINS" : "");
+        }
+    }
     // The command-line harness prints a summary of what the run cost. As a library the caller
     // already has the status as a return value, and this line would land in the middle of the
     // guest's own output - which is exactly what made the first working iOS run look wrong.

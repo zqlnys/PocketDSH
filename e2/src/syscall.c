@@ -1475,9 +1475,32 @@ e2_status e2_service_syscall(e2_machine *m, e2_syscall_env *env) {
             E2_RETURN(base);
         }
         case E2_SYS_mprotect: {
-            // Regions are already mapped with their final protection; a request to
-            // loosen or tighten it is accepted without changing the host mapping,
-            // because the guest cannot observe host page permissions.
+            // This used to return 0 without doing anything, on the reasoning that the host mapping's own
+            // permission is invisible to the guest. It is not: the guest's own permission is what the fault
+            // check consults, so a program that maps PROT_NONE and then mprotect()s it to read-write kept a
+            // region the model considered write-only, and every read of it faulted.
+            //
+            // That is exactly what CPython does with the stack it gives a new thread: mmap(PROT_NONE), then
+            // mprotect(RW) for all but a guard page. The thread then reads its own stack and dies with
+            // "load outside mapped memory" at an address that really was mapped - four rounds of looking at
+            // address arithmetic for what was a permission.
+            int nprot = 0;
+            if ((a2 & 0x1) != 0) nprot |= E2_PROT_READ;
+            if ((a2 & 0x2) != 0) nprot |= E2_PROT_WRITE;
+            if ((a2 & 0x4) != 0) nprot |= E2_PROT_EXEC;
+            const uint64_t pbase = a0 & ~0xFFFULL;
+            const uint64_t pend = (a0 + a1 + 0xFFFULL) & ~0xFFFULL;
+            for (unsigned i = 0; i < m->mem.count; i++) {
+                e2_region *rg = &m->mem.regions[i];
+                if (rg->base + rg->size <= pbase || rg->base >= pend) continue;
+                /* Only a region entirely inside the request is changed. A partial overlap would need the
+                   region split in two, and clearing the protection on the whole thing - which the first
+                   attempt did - takes read permission away from pages the guest never mentioned: that turned
+                   a thread-stack fault into a store fault on the program's own data at 0x420d30. */
+                if (pbase <= rg->base && pend >= rg->base + rg->size) {
+                    rg->prot = nprot;
+                }
+            }
             E2_RETURN(0);
         }
         case E2_SYS_munmap:
