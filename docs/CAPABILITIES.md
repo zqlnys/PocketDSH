@@ -75,11 +75,19 @@ xml.etree.ElementTree  curses  curses.panel
 
 ## 关于线程
 
-`clone` 能创建执行流，但跨执行流的 pc 会损坏——故障转储里出现过 `pc=0x872ca4`，即 `0x400000872ca4` 的高 32 位丢失，且不在任何映射里。
+**`clone` 能创建执行流，线程支持靠 `E2_THREADS` 打开，而默认关闭。**
 
-**这一点试过十一轮，其中四次得出了自己造成的错误结论**（继承的指令计数、错误的采样点、逐指令的区域扫描、bash 的 `sigsuspend`）。**目前关闭，记录在 `docs/persistent-session.md`。**
+**打开之后的行为在最近一次尝试里变了：**不再是「跨执行流的 pc 损坏」然后挂住，而是**出错**：**
 
-**CPython 的 `threading` 依赖它，所以 `threading` 不可用。**
+```
+load outside mapped memory addr=0x4000c70b00 pc=0x4000008725c4
+```
+
+**地址 `0x4000c70b00` 落在 libpython 的区间里，而那个线程的映射表里没有它。**
+
+**原因在于 `p_thread` 的做法：`t->m = *parent` 只复制内存**结构体**、区域是共享的——**而在创建之后新映射的区域要「在每个调度轮次刷新」，那一步显然没有覆盖到。**这就成了一个具体的起点：**不是「pc 会损坏」，而是「线程看不到后来映射的区域」。**
+
+**CPython 的 `threading` 依赖它，所以在修好之前 `threading` 不可用。**
 
 ## 性能
 
