@@ -511,7 +511,18 @@ while IFS= read -r cmd; do
         printf 'DIFF [%s]\n  mine: %s\n  qemu: %s\n' \
             "$cmd" "$(printf '%s' "$mine" | tr '\n' '|')" "$(printf '%s' "$theirs" | tr '\n' '|')"
     fi
+# Cases added after the session that fixed mvn, neg, the widening add/subtract forms and the four compare
+# variants: each exercises a path where a mask or an operand width was wrong.
+python3 -c 'import datetime; print(datetime.datetime(2021,7,15,11,22,33).__reduce__()[1][0].hex())'
+python3 -c 'import math; print(math.sumprod([1.0,2.0],[3.0,4.0]))'
+python3 -c 'import math; print(math.hypot(3.0,4.0), math.dist((0.0,0.0),(3.0,4.0)))'
+python3 -c 'import math; print(math.fsum([1e16,1.0,-1e16]))'
+python3 -c 'import math; print(math.log2(2.0), math.pow(2.0,10.0))'
 done <<'EOF'
+printf '%08x\n' 3735928559
+printf '%5.2f\n' 3.14159
+awk 'BEGIN{printf "%d %d %d\n", 7/2, -7/2, 7%3}'
+seq 1 12 | awk '{s+=$1} END{print s}'
 python3 -c 'import datetime; print(datetime.datetime(2021, 7, 15).isoformat())'
 cat /tmp/dta
 wc -l /tmp/dta
