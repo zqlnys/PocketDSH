@@ -2670,6 +2670,26 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // MVN - bitwise NOT of a whole vector. Its encoding and CNT's are the same apart from bit 29
+        // (cnt 0x4e205820, mvn 0x6e205820), which is why the first attempt at this claimed CNT and turned
+        // four tests red. The check here is what caught it.
+        static const uint32_t mvn[] = {0x6E205820u};
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x1000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, mvn, sizeof(mvn));
+        m.cpu.pc = base;
+        m.cpu.v[1][0] = 0x0F0F0F0F0F0F0F0FULL;
+        m.cpu.v[1][1] = 0x00FF00FF00FF00FFULL;
+        e2_step(&m);
+        CHECK(m.cpu.v[0][0] == 0xF0F0F0F0F0F0F0F0ULL && m.cpu.v[0][1] == 0xFF00FF00FF00FF00ULL,
+              "mvn v0.16b, v1.16b (got 0x%llx 0x%llx)",
+              (unsigned long long)m.cpu.v[0][0], (unsigned long long)m.cpu.v[0][1]);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // CMHI - per-lane unsigned greater-than, all ones where it holds. Implemented earlier this session
         // and never checked against a worked example, and the vectorised puthex uses four of them.
         static const uint32_t cmhi[] = {0x6EA13440u};   /* cmhi v0.4s, v2.4s, v1.4s */

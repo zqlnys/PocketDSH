@@ -992,6 +992,66 @@ ldpstp:
         return E2_OK;
     }
 
+    // --- SIMD: SADDW / UADDW / SSUBW / USUBW (widening add and subtract) ---
+    // Two lanes of the destination, each the sum or difference of a wide lane of the first source and a
+    // narrow lane of the second, widened. The "2" forms take the upper half of the narrow source, which is
+    // bit 30. clang uses these when it widens a loop body, and a generated probe reached usubw2.
+    if ((insn & 0x9FE0FC00u) == 0x0EA03000u) {
+        const bool q = BIT(insn, 30) != 0;
+        const unsigned size = BITS(insn, 23, 22);
+        const unsigned opcode = BITS(insn, 15, 12);   /* 0=uaddw 1=usubw 4=saddw 5=ssubw */
+        const unsigned rm2 = BITS(insn, 20, 16);
+        const unsigned rn2 = BITS(insn, 9, 5);
+        const unsigned rd = BITS(insn, 4, 0);
+        const unsigned wide = 8u << size;            /* 8, 16, 32 -> the destination lane width is 2x */
+        const unsigned widebits = wide * 2;
+        const unsigned lanes = 64 / widebits;        /* lanes in each 64-bit half of the destination */
+        uint64_t r[2] = {0, 0};
+        for (unsigned half = 0; half < 2; half++) {
+            for (unsigned i = 0; i < lanes; i++) {
+                const unsigned bit = i * widebits;
+                const uint64_t nv = (cpu->v[rn2][half] >> bit) & ((1ULL << widebits) - 1);
+                /* the narrow source has twice as many lanes; the "2" forms take the upper half */
+                const unsigned narrow_per_64 = 64 / wide;
+                const unsigned idx = (q ? narrow_per_64 / 2 : 0) + i;
+                uint64_t mv;
+                if (idx < narrow_per_64) {
+                    mv = (cpu->v[rm2][half] >> (idx * wide)) & ((1ULL << wide) - 1);
+                } else {
+                    mv = (cpu->v[rm2][half + 1] >> ((idx - narrow_per_64) * wide)) & ((1ULL << wide) - 1);
+                }
+                uint64_t rv;
+                if (opcode == 0 || opcode == 4) rv = (nv + mv);
+                else rv = (nv - mv);
+                rv &= (widebits >= 64) ? ~0ULL : ((1ULL << widebits) - 1);
+                r[half] |= rv << bit;
+            }
+        }
+        cpu->v[rd][0] = r[0];
+        cpu->v[rd][1] = r[1];
+        cpu->pc = next_pc;
+        machine->instructions++;
+        return E2_OK;
+    }
+
+    // --- SIMD: MVN (vector bitwise NOT) ---
+    // `mvn v17.16b, v6.16b` - clang inverts a mask with it before a select, and a vectorised puthex stopped
+    // on it after four digits.
+    //
+    // MVN and CNT are the same encoding apart from bit 29: cnt is 0x4e205820 and mvn is 0x6e205820. A mask
+    // that leaves bit 29 out takes both, which is exactly what happened on the first attempt - adding it
+    // turned the CNT unit test and three filesystem cases red within a minute. So bit 29 is in the mask.
+    if ((insn & 0xBFF3FC00u) == 0x2E205800u) {
+        const bool q = BIT(insn, 30) != 0;
+        const unsigned rn2 = BITS(insn, 9, 5);
+        const unsigned rd = BITS(insn, 4, 0);
+        cpu->v[rd][0] = ~cpu->v[rn2][0];
+        cpu->v[rd][1] = q ? ~cpu->v[rn2][1] : 0;
+        cpu->pc = next_pc;
+        machine->instructions++;
+        return E2_OK;
+    }
+
     // --- SIMD: DUP (general) ---
     // `dup v0.16b, w1` is the first instruction of musl's memset, so this is the
     // entry point for vector support.
