@@ -2670,6 +2670,36 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // `shl v17.4s, v17.4s, #0x2` and `ushll v19.2d, v17.2s, #0x0` - a shift by an immediate, and a
+        // widening shift. Both appear in the vectorised puthex, and a shift instruction being wrong is
+        // exactly how a couple of digits would come out short.
+        static const uint32_t shl[] = {0x4F225631u};    /* shl v17.4s, v17.4s, #2 */
+        static const uint32_t ushll[] = {0x2F20A633u};  /* ushll v19.2d, v17.2s, #0 */
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x1000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, shl, sizeof(shl));
+        m.cpu.pc = base;
+        m.cpu.v[17][0] = 0x0000000300000001ULL;   /* lanes 1 and 3 */
+        m.cpu.v[17][1] = 0x0000000A0000000FULL;   /* lanes 15 and 10 */
+        e2_step(&m);
+        CHECK(m.cpu.v[17][0] == 0x0000000C00000004ULL && m.cpu.v[17][1] == 0x000000280000003CULL,
+              "shl v17.4s,#2 (got 0x%llx 0x%llx)",
+              (unsigned long long)m.cpu.v[17][0], (unsigned long long)m.cpu.v[17][1]);
+        /* ushll v19.2d, v17.2s widens the two low 16-bit lanes into two 32-bit lanes: 0x000F and
+           0x0000, so the 64-bit result is 0xf. I first expected the third lane as well, which is what the
+           4-lane form would give. */
+        e2_memory_write(&m.mem, base, ushll, sizeof(ushll));
+        m.cpu.pc = base;
+        m.cpu.v[17][0] = 0x0000000A0000000FULL;   /* 16-bit lanes: 15, 0, 10, 0 */
+        e2_step(&m);
+        CHECK(m.cpu.v[19][0] == 0x000000000000000FULL, "ushll v19.2d,v17.2s,#0 (got 0x%llx)",
+              (unsigned long long)m.cpu.v[19][0]);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // MVN - bitwise NOT of a whole vector. Its encoding and CNT's are the same apart from bit 29
         // (cnt 0x4e205820, mvn 0x6e205820), which is why the first attempt at this claimed CNT and turned
         // four tests red. The check here is what caught it.
