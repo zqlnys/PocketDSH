@@ -2700,6 +2700,28 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // `ldr x0, [x1, w0, uxtw #3]` - register offset with an extend and a scale. musl's thread-local
+        // storage accessor is exactly this instruction, and a thread that stalls in that accessor is what the
+        // last several rounds have been chasing. The extend is the easy part to get wrong: the index has to be
+        // zero-extended from 32 bits BEFORE the scale, not after.
+        static const uint32_t ldr_uxtw[] = {0xF8605820u};   /* ldr x0, [x1, w0, uxtw #3] */
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x8000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, ldr_uxtw, sizeof(ldr_uxtw));
+        m.cpu.pc = base;
+        m.cpu.x[1] = base + 0x1000;
+        uint64_t payload = 0x1234567890ABCDEFULL;
+        e2_memory_write(&m.mem, base + 0x1000 + 4 * 8, &payload, sizeof(payload));
+        m.cpu.x[0] = 4;                      /* index 4, scaled by 8 -> byte offset 0x20 */
+        e2_step(&m);
+        CHECK(m.cpu.x[0] == payload, "ldr x0,[x1,w0,uxtw #3] index 4 (got 0x%llx want 0x%llx)",
+              (unsigned long long)m.cpu.x[0], (unsigned long long)payload);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // MVN - bitwise NOT of a whole vector. Its encoding and CNT's are the same apart from bit 29
         // (cnt 0x4e205820, mvn 0x6e205820), which is why the first attempt at this claimed CNT and turned
         // four tests red. The check here is what caught it.
