@@ -2786,6 +2786,47 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // The rest of _random's vectorised twist: `ushr v0.4s, v0.4s, #1`, a scalar load with an extended
+        // index, and a 128-bit eor. The scalar load is the odd one out - `ldr s1, [x2, w1, uxtw #2]` reads
+        // four bytes into a vector register through a 32-bit index, which is a form nothing else here uses.
+        static const uint32_t ushr[] = {0x6F3F0400u};
+        static const uint32_t ldr_s[] = {0xBC615841u};   /* ldr s1, [x2, w1, uxtw #2] */
+        static const uint32_t eor[] = {0x6E231C00u};     /* eor v0.16b, v0.16b, v3.16b */
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x4000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, ushr, sizeof(ushr));
+        m.cpu.pc = base;
+        m.cpu.v[0][0] = 0x0000000400000002ULL;   /* lanes 2 and 4 */
+        m.cpu.v[0][1] = 0x8000000000000008ULL;   /* lanes 8 and 0x80000000 */
+        e2_step(&m);
+        CHECK(m.cpu.v[0][0] == 0x0000000200000001ULL && m.cpu.v[0][1] == 0x4000000000000004ULL,
+              "ushr v0.4s,#1 (got 0x%llx 0x%llx)",
+              (unsigned long long)m.cpu.v[0][0], (unsigned long long)m.cpu.v[0][1]);
+        /* the scalar load: index 3 with a #2 scale is byte offset 12 */
+        e2_memory_write(&m.mem, base, ldr_s, sizeof(ldr_s));
+        m.cpu.pc = base;
+        m.cpu.x[2] = base + 0x100;
+        uint32_t word = 0xDEADBEEF;
+        e2_memory_write(&m.mem, base + 0x100 + 12, &word, sizeof(word));
+        m.cpu.x[1] = 3;
+        e2_step(&m);
+        CHECK((m.cpu.v[1][0] & 0xFFFFFFFFULL) == 0xDEADBEEFULL,
+              "ldr s1,[x2,w1,uxtw #2] index 3 (got 0x%llx want ...deadbeef)",
+              (unsigned long long)m.cpu.v[1][0]);
+        e2_memory_write(&m.mem, base, eor, sizeof(eor));
+        m.cpu.pc = base;
+        m.cpu.v[0][0] = 0xF0F0F0F0F0F0F0F0ULL; m.cpu.v[0][1] = 0x0F0F0F0F0F0F0F0FULL;
+        m.cpu.v[3][0] = 0xFFFFFFFF00000000ULL; m.cpu.v[3][1] = 0x00000000FFFFFFFFULL;
+        e2_step(&m);
+        CHECK(m.cpu.v[0][0] == 0x0F0F0F0FF0F0F0F0ULL && m.cpu.v[0][1] == 0x0F0F0F0FF0F0F0F0ULL,
+              "eor v0.16b,v0.16b,v3.16b (got 0x%llx 0x%llx)",
+              (unsigned long long)m.cpu.v[0][0], (unsigned long long)m.cpu.v[0][1]);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // UMOV and INS, the two element moves _random's twist is compiled into. `mov w7, v2.s[1]` extracts
         // lane 1 of a vector into a general register; `mov v1.s[1], v6.s[0]` inserts lane 0 into lane 1.
         // random.seed(7) gives different numbers here than under qemu and the twist is where they part, so
