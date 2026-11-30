@@ -519,6 +519,13 @@ python3 -c 'import math; print(math.hypot(3.0,4.0), math.dist((0.0,0.0),(3.0,4.0
 python3 -c 'import math; print(math.fsum([1e16,1.0,-1e16]))'
 python3 -c 'import math; print(math.log2(2.0), math.pow(2.0,10.0))'
 done <<'EOF'
+# C extensions: each is compiled libc-level code rather than the interpreter's own, so it exercises the
+# arithmetic and memory paths that an applet never reaches.
+python3 -c 'import hashlib; print(hashlib.sha256(b"abc").hexdigest()[:16], hashlib.md5(b"abc").hexdigest()[:8])'
+python3 -c 'import zlib; d=b"hello world"*20; print(len(zlib.compress(d, 9)), len(zlib.decompress(zlib.compress(d, 9))))'
+python3 -c 'import binascii; print(binascii.hexlify(b"\x00\xff\x10"), binascii.crc32(b"abc"))'
+python3 -c 'import struct; print(struct.pack("<ifd", 1, 2.5, 3.25).hex())'
+python3 -c 'import struct; print(struct.unpack(">qQ", struct.pack(">qQ", -2, 2**63+5)))'
 # os-level calls that the interpreter drives itself: stat sizes, directory listing order, and the few
 # process facts a program can observe about itself.
 python3 -c 'import os; s=os.stat("/bin/sh"); print(s.st_size > 0, oct(s.st_mode & 0o777))'
