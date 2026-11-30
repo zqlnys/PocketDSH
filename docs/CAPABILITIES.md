@@ -62,7 +62,9 @@ xml.etree.ElementTree  curses  curses.panel
 
 | 症状 | 原因 |
 | --- | --- |
-| **`random` 给出不同的数** | `random.seed(7); random.getrandbits(32)` 在 E2 是 `237321761`，在 qemu 是 `1390851128`。种子固定，所以这是 `_random` 里 Mersenne Twister 的算术在 E2 上算错了。`getrandbits(8/16/32/64)` 全部不同，而 E2 的值一律偏小。**这是新加覆盖（C 扩展）才发现的**，之前的用例都碰不到它 |
+| **`random` 给出不同的数** | `random.seed(7); random.getrandbits(32)` 在 E2 是 `237321761`，在 qemu 是 `1390851128`。种子固定，所以这是 `_random` 里 Mersenne Twister 的算术在 E2 上算错了。`getrandbits(8/16/32/64)` 全部不同，而 E2 的值一律偏小。**这是新加覆盖（C 扩展）才发现的**，之前的用例都碰不到它。**而手算把范围缩到了 twist 本身**：种子后的状态两边一致（`getstate()[1]` 前几项、`[397]`、`pos` 全同），而第一次取值之后 `state[1][0]` 就不同了。用 qemu 的那些状态值手算 twist 得到 `2209797851`——**正好等于 qemu 的值**——再 temper 得 `1390851128`，也正好等于 qemu 的 `getrandbits(32)`。**所以 twist 里那一步在 E2 上算错了，而 `>>`、`&`、`^` 单独测都是对的。** |
+
+
 
 | **融合乘加曾是错的，连带四个函数出错——已修复** | `FMSUB`/`FNMADD`/`FNMSUB` 的两个选择位映射错了，于是 `math.sumprod()` 的浮点结果符号相反、`log2()` 恒差 `0.0223674`、`pow()` 因此全错、`hypot()` 返回 `nan`。**判据来自编译器而不是手册**：`clang --target=aarch64-linux-gnu` 编出 `a*b+c`→`fmadd`、`-(a*b)+c`→`fmsub`、`-(a*b)-c`→`fnmadd`、`a*b-c`→`fnmsub`，写成位就是 `negate_product = bit15 XOR bit21`、`negate_addend = bit21`。**四条单指令检查 + 一条 25 条指令的链路检查固定了它**，`log2` 与 `pow` 也因此从差分套件的已知差异列表里移出 |
 | **`datetime` 曾丢掉年月日——已修复** | `mov v0.b[N], vM.b[K]` 这条 SIMD 字节插入被 `DUP`（元素广播）的处理器匹配走了，因为它用的遮罩 `0x9FE0FC00` 没有包含第 30 位——而 `INS` 和 `DUP` 在其余位上相同。于是那次插入被执行成「把源向量某一个字节广播到整个目标向量」，`clang` 拼日期字段用的正是这条指令，所以四个日期字节变成零，而用通用寄存器写入的三个时间字节不受影响。**修正后 `datetime(2021,7,15,11,22,33).__reduce__()` 得到 `b'\x07\xe5\x07\x0f\x0b\x16!\x00\x00\x00'`，与 qemu 一致。** 三条单指令检查固定了 `INS`（元素），文件系统套件里那条断言旧行为的用例已按它自己打印的提示移除 |
