@@ -752,5 +752,23 @@ PYEOF
     rm -f "$WORK/thr.py"
 fi
 
+# The persistent shell: one guest process reading several commands, with its state kept between them. `cd`
+# surviving to the next command is the part that would break first if the session were really a fresh process
+# per line.
+if [ -x "$ROOT/bin/busybox" ]; then
+    printf 'cd /tmp\npwd\necho one\npwd\n' > "$WORK/sess.txt"
+    sess_out="$WORK/sess.out"
+    E2_ROOT="$ROOT" E2_WORKSPACE="$WORK" E2_SESSION=1 \
+        E2_SESSION_OUT="$sess_out" E2_SESSION_MARK="$WORK/sess.mark" \
+        timeout 120 "$RUNE" "$ROOT/bin/busybox" sh < "$WORK/sess.txt" >/dev/null 2>&1
+    got=$(tr '\n' '|' < "$sess_out" 2>/dev/null)
+    if [ "$got" = "/tmp|one|/tmp|" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); printf '  FAIL persistent shell (%s)\n' "$got"
+    fi
+    rm -f "$WORK/sess.txt" "$sess_out" "$WORK/sess.mark"
+fi
+
 printf 'fs test: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
