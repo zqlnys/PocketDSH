@@ -1816,9 +1816,14 @@ static long p_thread(void *ctx, const e2_machine *parent, uint64_t pc, uint64_t 
     // Gated and kept: this line is what showed the thread being created at all, back when the
     // assumption was that it was created and merely never scheduled.
     if (getenv("E2_TRACE_THREAD")) {
-        fprintf(stderr, "[clone] pc=0x%llx sp=0x%llx tls=0x%llx flags=0x%llx\n",
+        // All six arguments, because "x4 is the tls" is an assumption worth checking: if the real thread
+        // structure sits at an offset that matches another register instead, the argument order is off.
+        fprintf(stderr, "[clone] pc=0x%llx sp=0x%llx tls=0x%llx flags=0x%llx "
+                        "ptid=0x%llx ctid=0x%llx | stack+0x4000=0x%llx\n",
                 (unsigned long long)pc, (unsigned long long)sp,
-                (unsigned long long)tls, (unsigned long long)flags);
+                (unsigned long long)tls, (unsigned long long)flags,
+                (unsigned long long)ptid, (unsigned long long)ctid,
+                (unsigned long long)(sp + 0x4000));
     }
     proc_t *self = ctx;
     const int slot = proc_slot();

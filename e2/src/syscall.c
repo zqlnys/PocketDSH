@@ -536,8 +536,15 @@ e2_status e2_service_syscall(e2_machine *m, e2_syscall_env *env) {
                 //
                 // exec.c has already advanced pc past the svc by the time this runs, so pc is the
                 // resume address.
-                E2_RETURN(env->thread(env->ctx, m, m->cpu.pc, a1, m->cpu.x[4],
-                                      a2, a3, a0));
+                // arm64's clone order is (flags, stack, parent_tid, tls, child_tid) - the tls is the fourth
+                // argument, not the fifth. Reading it from x4 picked up the child_tid pointer instead, so the
+                // new thread was given a thread pointer into the main thread's static TLS area: x4 held a
+                // plausible address, everything looked right, and the struct behind it was never initialised
+                // because nothing had written there. That is why the words around the pointer were zero in
+                // both the parent and the child, and why the thread stalled in musl's TLS accessor reading
+                // address zero.
+                E2_RETURN(env->thread(env->ctx, m, m->cpu.pc, a1, a3,
+                                      a2, m->cpu.x[4], a0));
             }
             if (env->fork == NULL) {
                 E2_RETURN(-E2_ENOSYS);
