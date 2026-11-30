@@ -2827,6 +2827,31 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // `cmeq v2.2d, v2.2d, #0` - compare each lane with zero. A standalone copy of _random's twist faulted on
+        // it with "unimplemented instruction", so the encoding was missing outright; the interpreter's own copy
+        // of the twist does not use it, which is why random still differs afterwards.
+        static const uint32_t cmeq0[] = {0x4EE09842u};
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x1000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, cmeq0, sizeof(cmeq0));
+        m.cpu.pc = base;
+        /* `.2d` has two 64-bit lanes: lane 0 in v[2][0], lane 1 in v[2][1]. Set both to zero in the first
+           version, so both lanes came back all ones and the expectation was wrong - the fifth lane-order
+           mistake this session, and the value in the failure message showed it again. */
+        m.cpu.v[2][0] = 0x0000000000000000ULL;   /* lane 0: zero */
+        m.cpu.v[2][1] = 0x0000000000000007ULL;   /* lane 1: seven */
+        e2_step(&m);
+        /* lane 0 lives in v[2][0] and was zero, so it comes back all ones; lane 1 in v[2][1] was seven and
+           comes back zero. Written the wrong way round twice before this. */
+        CHECK(m.cpu.v[2][0] == 0xFFFFFFFFFFFFFFFFULL && m.cpu.v[2][1] == 0x0000000000000000ULL,
+              "cmeq v2.2d, v2.2d, #0 (got lane0 0x%llx lane1 0x%llx)",
+              (unsigned long long)m.cpu.v[2][0], (unsigned long long)m.cpu.v[2][1]);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // UMOV and INS, the two element moves _random's twist is compiled into. `mov w7, v2.s[1]` extracts
         // lane 1 of a vector into a general register; `mov v1.s[1], v6.s[0]` inserts lane 0 into lane 1.
         // random.seed(7) gives different numbers here than under qemu and the twist is where they part, so

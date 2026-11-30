@@ -1062,6 +1062,33 @@ ldpstp:
         return E2_OK;
     }
 
+    // --- SIMD: CMEQ against zero ---
+    // `cmeq v2.2d, v2.2d, #0` - compare each lane with zero, all ones where equal. This is a different encoding
+    // from the register form and was missing entirely, which is what a standalone copy of _random's twist hit:
+    // `(y & 1) ? MATRIX_A : 0` compiles to it. Nothing in the suite reached this until a C extension was run.
+    if ((insn & 0x9FE0FC00u) == 0x0EE09800u && BIT(insn, 10) == 0) {
+        const bool q = BIT(insn, 30) != 0;
+        const unsigned size = BITS(insn, 23, 22);
+        const unsigned rn2 = BITS(insn, 9, 5);
+        const unsigned rd = BITS(insn, 4, 0);
+        const unsigned width = 8u << size;
+        const unsigned lanes = (q ? 128u : 64u) / width;
+        const uint64_t mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1);
+        uint64_t r[2] = {0, 0};
+        for (unsigned i = 0; i < lanes; i++) {
+            const unsigned bit = i * width;
+            const int half = bit / 64;
+            const unsigned off = bit % 64;
+            const uint64_t v = (cpu->v[rn2][half] >> off) & mask;
+            if (v == 0) r[half] |= mask << off;
+        }
+        cpu->v[rd][0] = r[0];
+        cpu->v[rd][1] = q ? r[1] : 0;
+        cpu->pc = next_pc;
+        machine->instructions++;
+        return E2_OK;
+    }
+
     // --- SIMD: MVN (vector bitwise NOT) ---
     // `mvn v17.16b, v6.16b` - clang inverts a mask with it before a select, and a vectorised puthex stopped
     // on it after four digits.
