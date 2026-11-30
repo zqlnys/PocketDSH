@@ -1837,6 +1837,19 @@ static long p_thread(void *ctx, const e2_machine *parent, uint64_t pc, uint64_t 
     // errno or stack-protector access reads through it; leaving it inherited from the creator
     // gives the new thread the parent's TLS, which is worse than none.
     t->m.cpu.tpidr_el0 = tls;
+    // Read the same words from the PARENT's memory, before the child runs. If they are set here and zero in the
+    // child, the child is looking at different memory; if they are already zero here, the parent never wrote them
+    // and the question moves to musl's side.
+    if (getenv("E2_TRACE_TPPARENT")) {
+        fprintf(stderr, "[tpparent] parent=%d tls=0x%llx sp=0x%llx\n", self->pid,
+                (unsigned long long)tls, (unsigned long long)sp);
+        for (int off = -0x60; off <= 0x10; off += 8) {
+            uint64_t v = 0;
+            const int ok = e2_memory_read(&parent->mem, tls + (int64_t)off, &v, 8) == 0;
+            fprintf(stderr, "            %s0x%x = 0x%llx%s\n", off < 0 ? "-" : "+",
+                    off < 0 ? -off : off, (unsigned long long)v, ok ? "" : "  (unreadable)");
+        }
+    }
     t->m.ctx.reason = NULL;
     t->m.ctx.fault_addr = 0;
 
