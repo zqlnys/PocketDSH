@@ -1289,7 +1289,11 @@ e2_status e2_service_syscall(e2_machine *m, e2_syscall_env *env) {
                 E2_RETURN(0);
             }
             if (op == 1) {          // FUTEX_WAKE
-                E2_RETURN(env->futex_wake(env->ctx, a0, a3));
+                // The count is the third argument - `futex(uaddr, op, val, timeout, uaddr2, val3)` - so it
+                // comes from x2, not x3. Reading x3 took the timeout, which is zero for every ordinary wake,
+                // and a wake of zero waiters is a wake of nobody: the child signalled, the parent stayed
+                // parked, and `Thread.start()` never returned. That is what the whole thread hunt came down to.
+                E2_RETURN(env->futex_wake(env->ctx, a0, a2));
             }
             E2_RETURN(0);
         }
