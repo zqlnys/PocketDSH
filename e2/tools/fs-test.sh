@@ -1,4 +1,5 @@
 #!/bin/sh
+HERE=$(cd "$(dirname "$0")" && pwd)
 # The host-side filesystem layer, exercised through guest commands.
 #
 # Written here rather than as a device test because the loop is seconds instead of fifteen
@@ -768,6 +769,19 @@ if [ -x "$ROOT/bin/busybox" ]; then
         fail=$((fail + 1)); printf '  FAIL persistent shell (%s)\n' "$got"
     fi
     rm -f "$WORK/sess.txt" "$sess_out" "$WORK/sess.mark"
+fi
+
+# The vectorised twist from _random, as a freestanding program. It used to stop with "unimplemented instruction:
+# cmeq v2.2d, v2.2d, #0"; now both implementations print the same four words. Checking the four together rather
+# than one instruction at a time is what found it in the first place.
+if [ -f "$HERE/../tests/guest/mt-twist.elf" ]; then
+    twist=$(E2_ROOT="$ROOT" E2_WORKSPACE="$WORK" timeout 60 "$RUNE" "$HERE/../tests/guest/mt-twist.elf" 2>/dev/null | head -1)
+    want="7889a3f9 56182d4d aa5da8c6 5e49b2aa"
+    if [ "$twist" = "$want" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); printf '  FAIL mt-twist (%s)\n' "$twist"
+    fi
 fi
 
 printf 'fs test: %d passed, %d failed\n' "$pass" "$fail"
