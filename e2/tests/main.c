@@ -2847,11 +2847,19 @@ static void test_scalar_immediates(void) {
         m.cpu.pc = base;
         m.cpu.v[1][0] = 0xAAAAAAAAAAAAAAAAULL;
         m.cpu.v[6][0] = 0xBBBBBBBBCCCCCCCCULL;   /* s0 = 0xCCCCCCCC */
+        /* All four lanes set first, so this also checks that the insert leaves the others alone - checking only
+           the lane that was written would miss a handler that zeroed the rest, which is exactly the shape of
+           "each instruction passes and the sequence does not". */
+        m.cpu.v[1][0] = 0x4444444433333333ULL;
+        m.cpu.v[1][1] = 0x6666666655555555ULL;
         e2_step(&m);
-        /* lane 0 is the low 32 bits: inserting into s[1] leaves 0xaaaaaaaa at the bottom and puts 0xcccccccc
-           above it. Wrote this the other way round first - the same lane-order slip as the cmhi test earlier. */
-        CHECK(m.cpu.v[1][0] == 0xCCCCCCCCAAAAAAAAULL, "mov v1.s[1], v6.s[0] (got 0x%llx want 0xccccccccaaaaaaaa)",
+        /* v[1][0] holds lanes 0 and 1; the insert changes the upper half. Expected the whole thing unchanged
+           first - the fourth time in this session I have had the lane order backwards, so it is written out
+           here rather than left implicit. */
+        CHECK(m.cpu.v[1][0] == 0xCCCCCCCC33333333ULL, "mov v1.s[1],v6.s[0] writes lane 1 only (got 0x%llx)",
               (unsigned long long)m.cpu.v[1][0]);
+        CHECK(m.cpu.v[1][1] == 0x6666666655555555ULL, "mov v1.s[1],v6.s[0] leaves lanes 2,3 alone (got 0x%llx)",
+              (unsigned long long)m.cpu.v[1][1]);
         e2_memory_destroy(&m.mem);
     }
 
