@@ -2786,6 +2786,35 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // UMOV and INS, the two element moves _random's twist is compiled into. `mov w7, v2.s[1]` extracts
+        // lane 1 of a vector into a general register; `mov v1.s[1], v6.s[0]` inserts lane 0 into lane 1.
+        // random.seed(7) gives different numbers here than under qemu and the twist is where they part, so
+        // these two are the instructions to check first.
+        static const uint32_t umov[] = {0x0E0C3C47u};   /* mov w7, v2.s[1] */
+        static const uint32_t ins[]  = {0x6E0C04C1u};   /* mov v1.s[1], v6.s[0] */
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x1000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, umov, sizeof(umov));
+        m.cpu.pc = base;
+        m.cpu.v[2][0] = 0x1111111122222222ULL;   /* lanes: s0=0x22222222, s1=0x11111111 */
+        e2_step(&m);
+        CHECK(m.cpu.x[7] == 0x11111111ULL, "mov w7, v2.s[1] (got 0x%llx want 0x11111111)",
+              (unsigned long long)m.cpu.x[7]);
+        e2_memory_write(&m.mem, base, ins, sizeof(ins));
+        m.cpu.pc = base;
+        m.cpu.v[1][0] = 0xAAAAAAAAAAAAAAAAULL;
+        m.cpu.v[6][0] = 0xBBBBBBBBCCCCCCCCULL;   /* s0 = 0xCCCCCCCC */
+        e2_step(&m);
+        /* lane 0 is the low 32 bits: inserting into s[1] leaves 0xaaaaaaaa at the bottom and puts 0xcccccccc
+           above it. Wrote this the other way round first - the same lane-order slip as the cmhi test earlier. */
+        CHECK(m.cpu.v[1][0] == 0xCCCCCCCCAAAAAAAAULL, "mov v1.s[1], v6.s[0] (got 0x%llx want 0xccccccccaaaaaaaa)",
+              (unsigned long long)m.cpu.v[1][0]);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // MVN - bitwise NOT of a whole vector. Its encoding and CNT's are the same apart from bit 29
         // (cnt 0x4e205820, mvn 0x6e205820), which is why the first attempt at this claimed CNT and turned
         // four tests red. The check here is what caught it.
