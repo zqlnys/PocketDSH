@@ -451,6 +451,69 @@ static void test_jump_table_matches_a_real_run(void) {
     e2_machine_destroy(&m);
 }
 
+// Records what the syscall layer hands to the host, so the tests below can check the argument mapping rather
+// than a program's behaviour. Both of the register mistakes found in this area - clone taking the tls from x4
+// and futex taking the wake count from x3 - would have been caught here in a line each.
+static uint64_t g_seen_wake_addr, g_seen_wake_count;
+static uint64_t g_seen_thread_tls, g_seen_thread_pc, g_seen_thread_sp;
+static long rec_futex_wake(void *ctx, uint64_t addr, uint64_t count) {
+    (void)ctx; g_seen_wake_addr = addr; g_seen_wake_count = count; return 1;
+}
+static long rec_futex_wait(void *ctx, uint64_t addr, uint64_t val, int *yield) {
+    (void)ctx; (void)addr; (void)val; *yield = 1; return 0;
+}
+static long rec_thread(void *ctx, const e2_machine *parent, uint64_t pc, uint64_t sp, uint64_t tls,
+                       uint64_t ptid, uint64_t ctid, uint64_t flags) {
+    (void)ctx; (void)parent; (void)ptid; (void)ctid; (void)flags;
+    g_seen_thread_pc = pc; g_seen_thread_sp = sp; g_seen_thread_tls = tls;
+    return 7;
+}
+static long rec_fork(void *ctx, const e2_machine *parent) { (void)ctx; (void)parent; return 8; }
+
+static void test_syscall_argument_mapping(void) {
+    printf("futex and clone take their arguments from the right registers\n");
+    // arm64 futex(uaddr, op, val, timeout, uaddr2, val3): the wake count is val, in x2. Taking x3 read the
+    // timeout, which is zero for an ordinary wake, so every wake woke nobody.
+    e2_machine m;
+    e2_machine_init(&m, 0, 1 << 20);
+    e2_syscall_env env = {0};
+    env.futex_wake = rec_futex_wake;
+    env.futex_wait = rec_futex_wait;
+    m.cpu.x[8] = 98;                 // futex
+    m.cpu.x[0] = 0x12345000;         // uaddr
+    m.cpu.x[1] = 1;                  // FUTEX_WAKE
+    m.cpu.x[2] = 5;                  // val: the count
+    m.cpu.x[3] = 0;                  // timeout
+    e2_service_syscall(&m, &env);
+    CHECK(g_seen_wake_addr == 0x12345000, "wake uaddr from x0 (got 0x%llx)",
+          (unsigned long long)g_seen_wake_addr);
+    CHECK(g_seen_wake_count == 5, "wake count from x2 (got %llu)", (unsigned long long)g_seen_wake_count);
+
+    // arm64 clone(flags, stack, parent_tid, tls, child_tid): tls is x3 and child_tid is x4. Taking x4 handed
+    // every thread the main thread's static TLS area.
+    e2_machine c;
+    e2_machine_init(&c, 0, 1 << 20);
+    e2_syscall_env cenv = {0};
+    cenv.thread = rec_thread;
+    cenv.fork = rec_fork;
+    c.cpu.x[8] = 220;                // clone
+    c.cpu.x[0] = 0x7d0f00;           // flags with CLONE_THREAD etc.
+    c.cpu.x[1] = 0x700000;           // stack
+    c.cpu.x[2] = 0x700100;           // parent_tid
+    c.cpu.x[3] = 0x999900;           // tls
+    c.cpu.x[4] = 0x700200;           // child_tid
+    c.cpu.pc = 0x1000;
+    e2_service_syscall(&c, &cenv);
+    CHECK(g_seen_thread_tls == 0x999900, "thread tls from x3 (got 0x%llx)",
+          (unsigned long long)g_seen_thread_tls);
+    CHECK(g_seen_thread_sp == 0x700000, "thread stack from x1 (got 0x%llx)",
+          (unsigned long long)g_seen_thread_sp);
+    CHECK(c.cpu.x[0] == 7, "clone returned the host's thread id (got 0x%llx)",
+          (unsigned long long)c.cpu.x[0]);
+    e2_machine_destroy(&m);
+    e2_machine_destroy(&c);
+}
+
 static void test_bitwise_select_matches_a_real_run(void) {
     printf("BSL / BIT / BIF place their mask where qemu does\n");
     // These three take the mask from different registers, and the names misled twice: BSL
@@ -1874,6 +1937,7 @@ int main(void) {
     test_svc();
     test_hint_space_is_noop();
     test_jump_table_matches_a_real_run();
+    test_syscall_argument_mapping();
     test_bitwise_select_matches_a_real_run();
     test_ldp_stp_match_a_real_run();
     test_simd_matches_a_real_run();
