@@ -519,6 +519,14 @@ python3 -c 'import math; print(math.hypot(3.0,4.0), math.dist((0.0,0.0),(3.0,4.0
 python3 -c 'import math; print(math.fsum([1e16,1.0,-1e16]))'
 python3 -c 'import math; print(math.log2(2.0), math.pow(2.0,10.0))'
 done <<'EOF'
+# os-level calls that the interpreter drives itself: stat sizes, directory listing order, and the few
+# process facts a program can observe about itself.
+python3 -c 'import os; s=os.stat("/bin/sh"); print(s.st_size > 0, oct(s.st_mode & 0o777))'
+python3 -c 'import os; print(sorted(os.listdir("/"))[:4])'
+python3 -c 'import os; print(os.getpid() > 0, os.getppid() >= 0)'
+python3 -c 'import os, sys; print(os.path.exists("/bin/busybox"), os.path.isdir("/tmp"))'
+python3 -c 'import os; print(os.readlink("/bin/sh") if os.path.islink("/bin/sh") else "not-a-link")'
+python3 -c 'import os; fd=os.open("/tmp/dt-size-probe", os.O_CREAT|os.O_WRONLY|os.O_TRUNC); os.write(fd, b"hi"); os.close(fd); print(os.stat("/tmp/dt-size-probe").st_size); os.unlink("/tmp/dt-size-probe")'
 # popen is covered by the filesystem suite, not here: these programs run correctly by hand and
 # through sh -c, but the harness's own quoting of $cmd mangles the nested quotes, so a case here
 # would fail for a reason that has nothing to do with the interpreter.
