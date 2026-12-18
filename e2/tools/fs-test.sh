@@ -723,33 +723,25 @@ if [ -x "$ROOT/bin/busybox" ]; then
     fi
 fi
 
-# Threads are off by default and do not work. With E2_THREADS on, a program that starts one thread faults
-# with its pc inside the heap - execution ran off into anonymous memory. Pinned here as what happens today:
-# the day it starts working this case fails and says so, rather than the limitation living only in a note.
+# Threads. This case was written as a state pin while threads stalled after one turn: the program printed
+# nothing and that was counted as "today's behaviour". The two causes were a parked futex that ended the whole
+# run (the top-level process is re-entered now) and a thread exit that released the shared descriptor table.
 if [ -x "$ROOT/usr/bin/python3.12" ]; then
     cat > "$WORK/thr.py" <<'PYEOF'
 import threading
-def work(): pass
-t = threading.Thread(target=work); t.start(); t.join()
-print("threads work")
+out = []
+def work(i): out.append(i * 2)
+ts = [threading.Thread(target=work, args=(i,)) for i in range(4)]
+[t.start() for t in ts]; [t.join() for t in ts]
+print(sorted(out))
 PYEOF
     thr_out=$(E2_ROOT="$ROOT" E2_WORKSPACE="$WORK" PYTHONHOME=/usr LANG=C.UTF-8 E2_THREADS=1 E2_CAP=400000000 \
-        timeout 200 "$RUNE" "$ROOT/usr/bin/python3.12" /workspace/thr.py 2>&1 | grep -E "threads work|FAULT" | head -1)
-    # Three states, in the order they were reached. The fault was a permission: mprotect on part of a region
-    # was a no-op, so CPython's thread stack stayed write-only. With that fixed the run gets past the stack and
-    # now stalls - no output and no fault line - which is the next thing to work on, not a regression.
-    case "$thr_out" in
-        "threads work")
-            fail=$((fail + 1))
-            printf '  NOTE threads work now - remove this case and the thread section in CAPABILITIES.md\n' ;;
-        *"load outside mapped memory"*)
-            fail=$((fail + 1))
-            printf '  NOTE threads fault on the stack permission again - mprotect regressed\n' ;;
-        "")
-            pass=$((pass + 1)) ;;   # no output and no fault: past the stack, stalling later
-        *)
-            fail=$((fail + 1)); printf '  FAIL thread behaviour changed: %s\n' "$thr_out" ;;
-    esac
+        timeout 200 "$RUNE" "$ROOT/usr/bin/python3.12" /workspace/thr.py 2>&1 | head -1)
+    if [ "$thr_out" = "[0, 2, 4, 6]" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1)); printf '  FAIL threads: got "%s"\n' "$thr_out"
+    fi
     rm -f "$WORK/thr.py"
 fi
 

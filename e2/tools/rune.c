@@ -1740,6 +1740,10 @@ typedef struct {
     uint64_t futex_addr;
     uint64_t futex_val;
     int futex_waiting;
+    /// CLONE_CHILD_CLEARTID: the address the kernel zeroes and wakes when this thread ends. musl's
+    /// pthread_join waits on that word for the thread's tid to become 0, so without it a join waits forever
+    /// even though the thread has finished.
+    uint64_t clear_child_tid;
 } proc_t;
 static proc_t procs[E2_MAX_PROCS];
 static int g_next_pid = 2;
@@ -1804,8 +1808,13 @@ static void fd_table_release(int tab) {
 }
 
 static void p_exit(void *ctx, int status) {
-    fd_table_release(((proc_t *)ctx)->pc.fdtab);
     proc_t *p = ctx;
+    // A thread shares its owner's descriptor table (`thread_of` is set). Releasing it on thread exit
+    // closed the process's own descriptors: right after a worker finished, writes to fd 1 returned
+    // EBADF and the interpreter exited 120 with no output. Only the process releases the table.
+    if (p->thread_of == 0) {
+        fd_table_release(p->pc.fdtab);
+    }
     p->alive = 0;
     trace_flush();
     p->exit_status = status;
@@ -1864,6 +1873,9 @@ static long p_thread(void *ctx, const e2_machine *parent, uint64_t pc, uint64_t 
     }
     if ((flags & 0x00100000ULL) && ctid != 0) {          // CLONE_CHILD_SETTID
         e2_memory_write(&t->m.mem, ctid, &tid, sizeof(tid));
+    }
+    if ((flags & 0x00200000ULL) && ctid != 0) {          // CLONE_CHILD_CLEARTID
+        t->clear_child_tid = ctid;
     }
     return t->pid;
 }
@@ -2578,7 +2590,10 @@ static int run_proc(int idx) {
         guard++;
         // Checked every 65536 instructions: often enough that cancelling a long command stops it
         // in well under a second, rare enough to cost nothing.
-        if ((guard & 0xFFFF) == 0 && g_cancel_requested) {
+        // g_total_instructions, not `guard`: guard is local to this call and resets on every entry.
+        // With threads the main process yields from inside a parked futex and comes back here
+        // repeatedly, so guard never reaches the mask and a cancel is never noticed.
+        if ((g_total_instructions & 0xFFFF) == 0 && g_cancel_requested) {
             snprintf(g_reason, sizeof(g_reason), "cancelled");
             g_fault = 1;
             break;
@@ -3443,7 +3458,19 @@ static int run_proc(int idx) {
                 fprintf(stderr, "[p%d] sys %llu a0=0x%llx a1=0x%llx a2=0x%llx -> %lld\n", p->pid,
                         (unsigned long long)pn, (unsigned long long)s_a0,
                         (unsigned long long)s_a1, (unsigned long long)s_a2, s_ret);
-            if (st == E2_HALTED) { p->alive = 0; break; }
+            if (st == E2_HALTED) {
+                if (p->clear_child_tid != 0) {
+                    // CLONE_CHILD_CLEARTID: the kernel zeroes the word and wakes its futex before the thread
+                    // is gone. musl's pthread_join waits on that word; zeroing it only after the scheduler
+                    // forgets the thread would leave the joiner waiting for a change nobody makes.
+                    const uint32_t zero = 0;
+                    e2_memory_write(&p->m.mem, p->clear_child_tid, &zero, sizeof(zero));
+                    p_futex_wake(NULL, p->clear_child_tid, 0x7fffffff);
+                    p->clear_child_tid = 0;
+                }
+                p->alive = 0;
+                break;
+            }
             if (st != E2_OK) {
                 {
                     uint32_t word = 0;
@@ -3989,7 +4016,21 @@ env_done:
         close(session_out);
         close(session_commands);
     } else {
-        status = run_proc(1);
+        // run_proc returns when the process yields - a parked futex sets the budget to zero - as well as
+        // when it finishes. Calling it once meant the first yield ended the run: that is what
+        // Thread.start() produced. Re-enter while the process is alive and nothing has faulted.
+        for (int re = 0;; re++) {
+            // The top-level process runs without a budget, but a parked futex sets g_proc_budget to 0 to end
+            // the turn and it stays 0. Re-entering with that value makes run_proc break on its first check
+            // without executing an instruction, so the loop spins. Restore the budget before each entry.
+            g_proc_budget = -1;
+            status = run_proc(1);
+            if (getenv("E2_TRACE_REENTRY") && re < 8)
+                fprintf(stderr, "[reentry %d] pc=0x%llx alive=%d instr=%llu fault=%d\n", re,
+                        (unsigned long long)procs[1].m.cpu.pc, procs[1].alive,
+                        (unsigned long long)procs[1].m.instructions, g_fault);
+            if (g_fault || !procs[1].alive) break;
+        }
     }
     (void)status;
     if (getenv("E2_TRACE_WAITSUM"))
