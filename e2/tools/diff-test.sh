@@ -519,6 +519,11 @@ python3 -c 'import math; print(math.hypot(3.0,4.0), math.dist((0.0,0.0),(3.0,4.0
 python3 -c 'import math; print(math.fsum([1e16,1.0,-1e16]))'
 python3 -c 'import math; print(math.log2(2.0), math.pow(2.0,10.0))'
 done <<'EOF'
+# random was a known error for a long stretch: _random's vectorised twist used BIC with a modified
+# immediate and a SIMD uxtw index, and E2 got both wrong. Now it agrees, so the case is back.
+python3 -c 'import random; random.seed(7); print(random.getrandbits(32))'
+python3 -c 'import random; random.seed(7); print([random.randrange(100) for _ in range(5)])'
+python3 -c 'import random; random.seed(7); print(random.random())'
 # C extensions: each is compiled libc-level code rather than the interpreter's own, so it exercises the
 # arithmetic and memory paths that an applet never reaches.
 python3 -c 'import hashlib; print(hashlib.sha256(b"abc").hexdigest()[:16], hashlib.md5(b"abc").hexdigest()[:8])'

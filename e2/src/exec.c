@@ -2499,6 +2499,9 @@ not_a_shift:;
         const unsigned cmode = BITS(insn, 15, 12);
         const unsigned imm8 = (BITS(insn, 18, 16) << 5) | BITS(insn, 9, 5);
         const unsigned rd_v = BITS(insn, 4, 0);
+        // Kept because the logical forms (cmode's low bit set) are relative to the old Vd: ORR sets bits, BIC
+        // clears them. Everything else in this family ignores the old value and fills.
+        const uint64_t vd_old0 = cpu->v[rd_v][0], vd_old1 = cpu->v[rd_v][1];
 
         cpu->v[rd_v][0] = 0;
         cpu->v[rd_v][1] = 0;
@@ -2570,6 +2573,25 @@ not_a_shift:;
             for (unsigned i = 0; i < lanes; i++) {
                 e2_v_set(cpu, rd_v, 32, i, val);
             }
+        } else if (cmode & 1u) {
+            // cmode with its low bit set is the logical form, not a fill: ORR (op=0) is Vd |= imm and BIC
+            // (op=1) is Vd &= ~imm, computed from Vd's old value. The remaining bits give the shift and the lane
+            // size. Without this branch the handler had already zeroed Vd and then fell through returning
+            // success, so `bic v0.4s, #0x80, lsl #24` - the first instruction of _random's twist, which clears
+            // the top bit of each lane - left the lanes zero and scrambled every random number.
+            const unsigned lanesz = (cmode & 0x8u) ? 16u : 32u;
+            const unsigned shift = ((cmode >> 1) & 3u) * 8u;
+            const unsigned lanes = (q ? 128u : 64u) / lanesz;
+            const uint64_t mask = (lanesz == 16u) ? 0xFFFFULL : 0xFFFFFFFFULL;
+            const uint64_t imm = ((uint64_t)imm8 << shift) & mask;
+            for (unsigned i = 0; i < lanes; i++) {
+                const unsigned bit = i * lanesz;
+                const int half = (int)(bit / 64);
+                const unsigned off = bit % 64;
+                const uint64_t old = ((half ? vd_old1 : vd_old0) >> off) & mask;
+                const uint64_t nv = (op ? (old & ~imm) : (old | imm)) & mask;
+                e2_v_set(cpu, rd_v, lanesz, i, nv);
+            }
         } else if (false) {
             // placeholder so the chain still ends in the unimplemented branch
             machine->ctx.reason = "unimplemented MOVI cmode";
@@ -2601,7 +2623,16 @@ not_a_shift:;
         //   0xBC.. -> ldr s0  (4)     0x7C.. -> ldr h0  (2)
         // so size 0 is the 16-byte vector form and the rest are 1 << size.
         const unsigned bytes = (size == 0) ? 16u : (1u << size);
-        uint64_t index = e2_read_xzr(cpu, rm);
+        // The option field says how the index register is widened: UXTW/SXTW use its low 32 bits, the others
+        // the whole 64. Reading the full register for `ldr s0, [x2, w1, uxtw #2]` folded a high half into the
+        // address - 0x100000000 became an offset of 4 GB and the load faulted. The integer register-offset form
+        // below already did this; the SIMD one did not.
+        uint64_t index;
+        switch (BITS(insn, 15, 13)) {
+            case 0x2: index = e2_read_xzr(cpu, rm) & 0xFFFFFFFFu; break;   // UXTW
+            case 0x6: index = (uint64_t)(int64_t)(int32_t)(e2_read_xzr(cpu, rm) & 0xFFFFFFFFu); break;  // SXTW
+            default: index = e2_read_xzr(cpu, rm); break;                   // LSL / SXTX
+        }
         if (scale) {
             index <<= size;
         }

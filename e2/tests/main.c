@@ -2827,6 +2827,50 @@ static void test_scalar_immediates(void) {
     }
 
     {
+        // `ldr s0, [x2, w1, uxtw #2]` - the SIMD form of the register-offset load with an extended index. The
+        // handler read the whole 64-bit register instead of the low 32, so a value like 0x100000000 turned into
+        // a 4 GB offset and faulted. The integer form already widened correctly; this one did not.
+        static const uint32_t ldrs[] = {0xBC615840u};   /* ldr s0, [x2, w1, uxtw #2] */
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x2000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, ldrs, sizeof(ldrs));
+        uint32_t word = 0xDEADBEEF;
+        e2_memory_write(&m.mem, base + 0x1000 + 4, &word, sizeof(word));
+        m.cpu.pc = base;
+        m.cpu.x[2] = base + 0x1000;
+        m.cpu.x[1] = 0x100000001ULL;   /* low 32 bits are 1; the high half must not matter for uxtw */
+        e2_step(&m);
+        CHECK((m.cpu.v[0][0] & 0xFFFFFFFFULL) == 0xDEADBEEFULL,
+              "ldr s0,[x2,w1,uxtw #2] uses the low 32 of w1 (got 0x%llx)",
+              (unsigned long long)m.cpu.v[0][0]);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
+        // `bic v0.4s, #0x80, lsl #24` - BIC with a vector modified immediate. It shares the MOVI mask and the
+        // handler had no branch for cmode 7 (odd cmode = the logical forms ORR/BIC, not MOVI/MVNI), so it fell
+        // through and returned success without changing anything. _random's twist starts with exactly this
+        // instruction to clear the top bit of each lane, so every random number was computed from a value that
+        // had not been masked.
+        static const uint32_t bicimm[] = {0x6F047400u};
+        e2_machine m;
+        e2_machine_init(&m, 0, 1 << 20);
+        const uint64_t base = 0x30000000ULL;
+        e2_memory_map_at(&m.mem, base, 0x1000, E2_PROT_READ | E2_PROT_WRITE | E2_PROT_EXEC);
+        e2_memory_write(&m.mem, base, bicimm, sizeof(bicimm));
+        m.cpu.pc = base;
+        m.cpu.v[0][0] = 0x8000000180000001ULL;
+        m.cpu.v[0][1] = 0x8000000180000001ULL;
+        e2_step(&m);
+        CHECK(m.cpu.v[0][0] == 0x0000000100000001ULL && m.cpu.v[0][1] == 0x0000000100000001ULL,
+              "bic v0.4s,#0x80,lsl#24 clears bit 31 of each lane (got 0x%llx 0x%llx)",
+              (unsigned long long)m.cpu.v[0][0], (unsigned long long)m.cpu.v[0][1]);
+        e2_memory_destroy(&m.mem);
+    }
+
+    {
         // `cmeq v2.2d, v2.2d, #0` - compare each lane with zero. A standalone copy of _random's twist faulted on
         // it with "unimplemented instruction", so the encoding was missing outright; the interpreter's own copy
         // of the twist does not use it, which is why random still differs afterwards.
