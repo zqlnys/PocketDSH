@@ -140,6 +140,38 @@ final class E2BackendTests: XCTestCase {
         XCTAssertTrue(output.contains("python 3.12"), output)
     }
 
+    /// Threads in the app. They were the last Tier D item that did not work: a futex park ended the whole
+    /// run, pthread_join waited for a tid nobody cleared, and a thread exit released the shared fd table.
+    /// All three are fixed; this is the end-to-end proof that `threading` runs on the simulator.
+    func testPythonThreads() throws {
+        let root = try guestRoot()
+        let python = root.appendingPathComponent("usr/bin/python3.12").path
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: python),
+                          "this build's guest root has no CPython")
+
+        let script = guestTmpDirectory().appendingPathComponent("e2-threads.py")
+        let code = """
+        import threading
+        out = []
+        lock = threading.Lock()
+        def work(i):
+            with lock:
+                out.append(i * 2)
+        ts = [threading.Thread(target=work, args=(i,)) for i in range(4)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        print(sorted(out))
+        """
+        try? FileManager.default.createDirectory(at: script.deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: script) }
+        try code.write(to: script, atomically: true, encoding: .utf8)
+
+        let (status, output) = try runGuest(python, ["/tmp/e2-threads.py"], cap: "150000000")
+        XCTAssertEqual(status, 0, "python exited \(status); output was <<<\(output)>>>")
+        XCTAssertTrue(output.contains("[0, 2, 4, 6]"), output)
+    }
+
     /// `python -c`, which was broken for a long time.
     ///
     /// Under the C locale CPython converts argv through musl's single-byte path and truncates
