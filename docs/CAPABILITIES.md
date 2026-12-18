@@ -124,6 +124,7 @@ xml.etree.ElementTree  curses  curses.panel
 取消检查改用 g_total_instructions（全局计数）       局部 guard 每次进入归零，重入后取消永远检查不到
 CLONE_CHILD_CLEARTID：线程退出时清零 *ctid 并 futex 唤醒   pthread_join 等 tid 变 0
 线程退出不释放共享的 fd 表                          p_exit 释放了父子共用的表，stdout 立刻 EBADF → 退出 120
+线程 machine 浅拷贝后清 owns_host                  否则下一次运行销毁线程 machine 时释放父的缓冲区 → double free
 ```
 
 **之前八次尝试失败的根因现在清楚了：**`p_futex_wait` 用 `g_proc_budget = 0` 结束本轮，而 `run_proc` 顶部的

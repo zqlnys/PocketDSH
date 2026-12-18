@@ -1843,6 +1843,13 @@ static long p_thread(void *ctx, const e2_machine *parent, uint64_t pc, uint64_t 
     // buffer, so both sides keep writing the same bytes. Regions mapped after this point are
     // refreshed from the owner at each scheduling turn, below.
     t->m = *parent;
+    // The region descriptors were copied, not the buffers: the thread's `host` pointers are the parent's
+    // allocations. Leaving owns_host set meant destroying the thread's machine (at the next run's reset) freed
+    // the parent's memory too, and the host aborted with "pointer being freed was not allocated" in the test
+    // after a thread test. Only the owner frees.
+    for (unsigned r = 0; r < t->m.mem.count; r++) {
+        t->m.mem.regions[r].owns_host = 0;
+    }
     t->m.cpu.pc = pc;
     t->m.cpu.sp = sp;
     t->m.cpu.x[0] = 0;          // the new thread sees clone() return 0
