@@ -735,7 +735,7 @@ ts = [threading.Thread(target=work, args=(i,)) for i in range(4)]
 [t.start() for t in ts]; [t.join() for t in ts]
 print(sorted(out))
 PYEOF
-    thr_out=$(E2_ROOT="$ROOT" E2_WORKSPACE="$WORK" PYTHONHOME=/usr LANG=C.UTF-8 E2_THREADS=1 E2_CAP=400000000 \
+    thr_out=$(E2_ROOT="$ROOT" E2_WORKSPACE="$WORK" PYTHONHOME=/usr LANG=C.UTF-8 E2_CAP=400000000 \
         timeout 200 "$RUNE" "$ROOT/usr/bin/python3.12" /workspace/thr.py 2>&1 | head -1)
     if [ "$thr_out" = "[0, 2, 4, 6]" ]; then
         pass=$((pass + 1))

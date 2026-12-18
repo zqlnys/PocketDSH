@@ -1886,8 +1886,11 @@ static long p_futex_wait(void *ctx, uint64_t addr, uint64_t val, int *yield) {
     // The main thread can wait too, and in practice it is the one that does: join() is the
     // main thread parking until a worker finishes. Not blocking it spun through 92,000 futex
     // calls in sixty million instructions and never let the worker run.
-    if (!getenv("E2_THREADS")) {
-        return 0;
+    {
+        const char *thr = getenv("E2_THREADS");
+        if (thr != NULL && strcmp(thr, "0") == 0) {
+            return 0;
+        }
     }
     uint32_t word = 0;
     if (e2_memory_read(&self->m.mem, addr, &word, 4) != 0) {
@@ -2328,10 +2331,15 @@ static int run_proc(int idx) {
     // clone() without a thread callback returns EINVAL and a program reports the failure,
     // while a thread that is created but cannot make progress hangs instead. E2 has no futex,
     // and every real threading library waits on one.
-    if (getenv("E2_THREADS") != NULL) {
-        env.thread = p_thread;
-        env.futex_wait = p_futex_wait;
-        env.futex_wake = p_futex_wake;
+    // Threads are on by default now that start/join, Lock and Queue work. E2_THREADS=0 still turns them
+    // off, for anyone diagnosing the single-threaded path.
+    {
+        const char *thr = getenv("E2_THREADS");
+        if (thr == NULL || strcmp(thr, "0") != 0) {
+            env.thread = p_thread;
+            env.futex_wait = p_futex_wait;
+            env.futex_wake = p_futex_wake;
+        }
     }
     // A process starts at the root unless it has moved; E2_CWD still forces one.
     if (p->pc.cwd[0] == '\0') {
