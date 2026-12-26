@@ -9,7 +9,7 @@
 - 链的偏移表在 `Resources/darksword/rce_module.js`：138 个 (机型, build) 键，6 个 build
   （22E240 / 22E252 / 22F76 / 22G86 / 22G90 / 22G100），23 个机型家族（iPhone11,8 … iPhone17,5）。
   18.7 不在这张表里。
-- 不需要 HTTPS / secure context；链只用相对 URL，`localHost` 取自 `location.origin`。
+- 不需要 HTTPS / secure context；链只用相对 URL，`localHost` 由 `location.protocol + "//" + location.host` 拼出（自定义 scheme 下 `location.origin` 是 `"null"`）。
 
 ## 怎么工作
 
