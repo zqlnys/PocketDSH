@@ -16,6 +16,7 @@ struct SettingsView: View {
     @State private var showTierCSmoke = false
     @State private var showE2Smoke = false
     @State private var showExecProbe = false
+    @State private var showDarkSwordLab = false
 
     var body: some View {
         NavigationStack {
@@ -44,6 +45,7 @@ struct SettingsView: View {
                         runtimeCard
                         jitCard
                         tierCCard
+                        darkSwordCard
 
                         SectionLabel(title: "About this build")
                             .padding(.top, PocketSpacing.sm)
@@ -64,6 +66,9 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showExecProbe) {
                 ExecProbeView()
+            }
+            .sheet(isPresented: $showDarkSwordLab) {
+                DarkSwordLabView()
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -400,6 +405,23 @@ struct SettingsView: View {
                     tint: PocketTheme.amber
                 )
             }
+        }
+        .pocketCard()
+    }
+
+    private var darkSwordCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionLabel(title: "DarkSword · Lab")
+            Text("Loads the DarkSword chain from this bundle in a WKWebView (probe build: kernel r/w check only). iOS 18.4–18.7 unpatched devices.")
+                .font(.caption)
+                .foregroundStyle(PocketTheme.secondaryText)
+            Button {
+                showDarkSwordLab = true
+            } label: {
+                Label("Open DarkSword lab", systemImage: "doc.text.magnifyingglass")
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .frame(maxWidth: .infinity)
         }
         .pocketCard()
     }

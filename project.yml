@@ -47,6 +47,7 @@ targets:
           # standard library produced dozens of "__init__.py is produced by multiple commands"
           # errors - the files were being copied flat into the app bundle.
           - Resources/alpine-root
+          - Resources/darksword
       - path: TierCProbe/RuntimeExecProbe.c
       - path: TierCProbe/RuntimeExecProbe.h
       # Tier D: the E2 aarch64 interpreter. It is compiled straight into the app rather than
@@ -59,6 +60,12 @@ targets:
       # command-line harness. It creates no host processes - guest fork is a copy of an E2
       # machine - so it runs inside the app sandbox as-is.
       - path: e2/tools/rune.c
+      # DarkSword lab: the chain is a directory of scripts served from the bundle over a private
+      # URL scheme (see DarkSwordLabView.swift). Added as a folder reference for the same reason
+      # as the guest root - the source walk would otherwise copy every script flat into the bundle.
+      - path: PocketDSH/Resources/darksword
+        buildPhase: resources
+        type: folder
     postBuildScripts:
       # The folder reference above is copied as a folder, but Xcode will not take a directory
       # named __pycache__ - and without it CPython compiles every module from source on a
