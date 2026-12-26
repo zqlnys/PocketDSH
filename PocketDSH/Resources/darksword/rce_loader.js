@@ -5,7 +5,7 @@ var offsets = {};
 var slide;
 var chipset;
 var device_model;
-var localHost = location.origin
+var localHost = location.protocol + '//' + location.host
 function print(x, reportError = false, dumphex = false) {
     let out = ('[' + (new Date().getTime() - logStart) + 'ms] ').padEnd(10) + x;
     if (!SERVER_LOG && !reportError) return;
@@ -24,7 +24,8 @@ function print(x, reportError = false, dumphex = false) {
 }
 function redirect()
 {
-    window.location.href = "https://static.cdncounter.net/404.html"; 
+    /* lab: the original navigated to the operator's 404 page on completion; do not reach out */
+    return;
 }
 function getJS(fname,method = 'GET') 
 {

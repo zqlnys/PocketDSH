@@ -15,9 +15,11 @@ final class DarkSwordSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     private func fileURL(for url: URL) -> URL? {
-        var path = url.path
-        if path.isEmpty || path == "/" { path = "/index.html" }
-        let rel = String(path.dropFirst())
+        // The worker builds URLs as host + "/" + "/sbx0_main_18.4.js", which yields a double
+        // slash. A real HTTP server normalises that; this handler has to do it itself.
+        var rel = url.path
+        while rel.hasPrefix("/") { rel.removeFirst() }
+        if rel.isEmpty { rel = "index.html" }
         // The handler is only reachable from inside this app, but path traversal is cheap to
         // refuse and keeps the mapping in one place.
         if rel.split(separator: "/").contains("..") { return nil }
