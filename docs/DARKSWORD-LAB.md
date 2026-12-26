@@ -5,7 +5,9 @@
 
 ## 前提
 
-- **iOS 18.4 – 18.7（未修补）** 的 iPhone。打补丁后的系统上这条链不成立。
+- **iOS 18.4 – 18.7（未修补）** 的 iPhone（完整链）。打补丁后的系统上这条链不成立。
+- 链里的 kernel 段（`src/libs/Driver/OffsetsTable.js`）有 XNU 23 / iOS 17 的偏移（含 17.7–17.7.2 的 build hack），
+  但入口段 `rce_module.js` 的 per-build 表只有 18.4–18.6.2 的 6 个 build，所以 17.6.1 走不通整条链。
 - 链的偏移表在 `Resources/darksword/rce_module.js`：138 个 (机型, build) 键，6 个 build
   （22E240 / 22E252 / 22F76 / 22G86 / 22G90 / 22G100），23 个机型家族（iPhone11,8 … iPhone17,5）。
   18.7 不在这张表里。
