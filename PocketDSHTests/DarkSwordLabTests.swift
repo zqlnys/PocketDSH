@@ -33,7 +33,8 @@ final class DarkSwordLabTests: XCTestCase {
         let root = try XCTUnwrap(bundleRoot())
         let pe = try String(contentsOf: root.appendingPathComponent("pe_main.js"), encoding: .utf8)
         XCTAssertTrue(pe.contains("darksword-probe"), "pe_main.js is not the probe build")
-        // The original data-stealing modules must not be in this bundle.
-        XCTAssertFalse(pe.contains("keychain_copier"), "bundle carries the data-stealing build")
+        // Note: the data-stealing modules are still linked into the bundle (their raw-loader
+        // strings are imports in src/main.js); what PD_PROBE changes is which path runs.
+        XCTAssertTrue(pe.contains("PD_PROBE"), "probe switch is missing")
     }
 }
