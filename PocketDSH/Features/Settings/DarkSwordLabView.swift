@@ -1,17 +1,19 @@
 import SwiftUI
 import WebKit
 
-/// Serves the DarkSword lab files from the app bundle over a private URL scheme.
+/// Serves one lab chain's files from the app bundle over a private URL scheme.
 ///
 /// A custom scheme rather than a loopback HTTP server: no listening socket to manage, no App
 /// Transport Security exception to add, and no port to collide with. The chain only fetches
 /// relative URLs, and its `localHost` is `location.origin`, so it does not notice the scheme.
-final class DarkSwordSchemeHandler: NSObject, WKURLSchemeHandler {
-    static let scheme = "darksword"
+/// Used twice: "darksword" for the DarkSword bundle and "coruna" for the Coruna kit.
+final class LabSchemeHandler: NSObject, WKURLSchemeHandler {
+    let scheme: String
     private let root: URL
 
-    init(root: URL) {
+    init(root: URL, scheme: String) {
         self.root = root
+        self.scheme = scheme
     }
 
     private func fileURL(for url: URL) -> URL? {
@@ -31,6 +33,8 @@ final class DarkSwordSchemeHandler: NSObject, WKURLSchemeHandler {
         case "html": return "text/html"
         case "js": return "text/javascript"
         case "json": return "application/json"
+        case "dylib": return "application/octet-stream"
+        case "bin": return "application/octet-stream"
         default: return "application/octet-stream"
         }
     }
@@ -39,7 +43,7 @@ final class DarkSwordSchemeHandler: NSObject, WKURLSchemeHandler {
         guard let url = urlSchemeTask.request.url,
               let file = fileURL(for: url),
               let data = try? Data(contentsOf: file) else {
-            urlSchemeTask.didFailWithError(NSError(domain: Self.scheme, code: 404))
+            urlSchemeTask.didFailWithError(NSError(domain: scheme, code: 404))
             return
         }
         let response = URLResponse(url: url,
@@ -73,7 +77,9 @@ struct DarkSwordLabView: View {
         NavigationStack {
             ZStack(alignment: .bottom) {
                 if folderPresent {
-                    DarkSwordWebView(reloadToken: reloadToken) { line in
+                    LabWebView(scheme: "darksword", folder: "darksword",
+                               entry: URL(string: "darksword://lab/index.html")!,
+                               reloadToken: reloadToken) { line in
                         logLines.append(line)
                         if logLines.count > 200 { logLines.removeFirst(logLines.count - 200) }
                     }
@@ -112,7 +118,69 @@ struct DarkSwordLabView: View {
     }
 }
 
-private struct DarkSwordWebView: UIViewRepresentable {
+/// The Coruna lab screen: the iOS 13.0–17.2.1 chain (local-hostable Coruna kit).
+///
+/// Same shape as the DarkSword screen: WKWebView, a private scheme for the bundle folder,
+/// console output forwarded to the strip. Entry is group.html, which picks Stage1/Stage2/Stage3
+/// by the reported iOS version and then fetches payloads/ from the same scheme.
+struct CorunaLabView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var logLines: [String] = []
+    @State private var reloadToken = 0
+
+    private var folderPresent: Bool {
+        Bundle.main.url(forResource: "coruna", withExtension: nil) != nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack(alignment: .bottom) {
+                if folderPresent {
+                    LabWebView(scheme: "coruna", folder: "coruna",
+                               entry: URL(string: "coruna://lab/group.html")!,
+                               reloadToken: reloadToken) { line in
+                        logLines.append(line)
+                        if logLines.count > 200 { logLines.removeFirst(logLines.count - 200) }
+                    }
+                    .ignoresSafeArea(edges: .bottom)
+                } else {
+                    Text("coruna resources are not in this bundle")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(PocketTheme.secondaryText)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+
+                if !logLines.isEmpty {
+                    ScrollView {
+                        Text(logLines.suffix(6).joined(separator: "\n"))
+                            .font(.system(.caption2, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                    .frame(maxHeight: 110)
+                    .padding(8)
+                    .background(.black.opacity(0.75))
+                    .foregroundStyle(.white)
+                }
+            }
+            .navigationTitle("Coruna Lab")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Reload") { reloadToken += 1 }
+                }
+            }
+        }
+    }
+}
+
+private struct LabWebView: UIViewRepresentable {
+    let scheme: String
+    let folder: String
+    let entry: URL
     let reloadToken: Int
     let onLog: (String) -> Void
 
@@ -177,9 +245,9 @@ private struct DarkSwordWebView: UIViewRepresentable {
         controller.add(context.coordinator, name: "ds")
         config.userContentController = controller
 
-        if let root = Bundle.main.url(forResource: "darksword", withExtension: nil) {
-            config.setURLSchemeHandler(DarkSwordSchemeHandler(root: root),
-                                       forURLScheme: DarkSwordSchemeHandler.scheme)
+        if let root = Bundle.main.url(forResource: folder, withExtension: nil) {
+            config.setURLSchemeHandler(LabSchemeHandler(root: root, scheme: scheme),
+                                       forURLScheme: scheme)
         }
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -190,7 +258,6 @@ private struct DarkSwordWebView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {
         guard context.coordinator.lastToken != reloadToken else { return }
         context.coordinator.lastToken = reloadToken
-        guard let url = URL(string: "darksword://lab/index.html") else { return }
-        webView.load(URLRequest(url: url))
+        webView.load(URLRequest(url: entry))
     }
 }

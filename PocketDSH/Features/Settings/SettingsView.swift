@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var showE2Smoke = false
     @State private var showExecProbe = false
     @State private var showDarkSwordLab = false
+    @State private var showCorunaLab = false
 
     var body: some View {
         NavigationStack {
@@ -69,6 +70,9 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showDarkSwordLab) {
                 DarkSwordLabView()
+            }
+            .sheet(isPresented: $showCorunaLab) {
+                CorunaLabView()
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -412,13 +416,23 @@ struct SettingsView: View {
     private var darkSwordCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionLabel(title: "DarkSword · Lab")
-            Text("Loads the DarkSword chain from this bundle in a WKWebView (probe build: kernel r/w check only). iOS 18.4–18.7 unpatched devices.")
+            Text("Loads the DarkSword chain from this bundle in a WKWebView (probe build: kernel r/w check only). iOS 18.4–18.6.2 unpatched devices.")
                 .font(.caption)
                 .foregroundStyle(PocketTheme.secondaryText)
             Button {
                 showDarkSwordLab = true
             } label: {
                 Label("Open DarkSword lab", systemImage: "doc.text.magnifyingglass")
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .frame(maxWidth: .infinity)
+            Text("Coruna: iOS 13.0–17.2.1 kit (Stage1 → Stage2 → Stage3 + payloads). Raw kit, no probe cut.")
+                .font(.caption)
+                .foregroundStyle(PocketTheme.secondaryText)
+            Button {
+                showCorunaLab = true
+            } label: {
+                Label("Open Coruna lab", systemImage: "cross.case")
             }
             .buttonStyle(SecondaryButtonStyle())
             .frame(maxWidth: .infinity)

@@ -58,3 +58,18 @@ Settings → Open DarkSword lab
 WebKit。已经从 `rce_loader.js` 与 worker 里逐个核对：所有 `getJS(...)` 请求的文件都在
 `Resources/darksword/` 里（包括 18.4 路径需要的 `rce_worker_18.4.js`——原仓库只叫
 `rce_worker.js`，这里复制了一份同名文件）。
+
+## Coruna lab（iOS 13.0 – 17.2.1）
+
+Settings 里另一个入口「Open Coruna lab」，加载 `Resources/coruna`（来自 BlackGarden 的
+`coruna-kit/coruna-main`，README 称已改成可本地托管，作者在 15.4.1 / 16.5 / 17.0 上测过）。
+
+- 入口 `coruna://lab/group.html`；按 `platformModule.platformState.iOSVersion` 选
+  Stage1（jacurutu / bluebird / terrorbird / cassowary / buffout）
+  → Stage2（breezy15 / breezy / seedbell 系列，含 PAC bypass）
+  → Stage3_VariantA/B（Mach-O payload builder + 沙盒逃逸）
+- Stage3 再从同 scheme 取 `payloads/manifest.json` 与 `payloads/<hash>/<file>`（20 个 hash 目录、91 个条目）
+- 这是原始 kit，**没有做 probe 裁剪**；跑通后会继续进入它的 payload / post-exploit 流程
+- 自定义 scheme handler 现在按实例带 `scheme` 字段：`darksword` 与 `coruna` 各一份
+
+**仍未在真机上验证**（同 DarkSword：这里没有 iOS 设备）。
