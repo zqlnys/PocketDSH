@@ -5,7 +5,8 @@
 
 ## 前提
 
-- **iOS 18.4 – 18.7（未修补）** 的 iPhone（完整链）。打补丁后的系统上这条链不成立。
+- **iOS 18.4 – 18.6.2（未修补）** 的 iPhone——这是这份泄露包里 RCE 偏移表覆盖的完整链窗口。
+  18.7.x 只有路由标签，没有对应的 RCE 偏移表。
 - 链里的 kernel 段（`src/libs/Driver/OffsetsTable.js`）有 XNU 23 / iOS 17 的偏移（含 17.7–17.7.2 的 build hack），
   但入口段 `rce_module.js` 的 per-build 表只有 18.4–18.6.2 的 6 个 build，所以 17.6.1 走不通整条链。
 - 链的偏移表在 `Resources/darksword/rce_module.js`：138 个 (机型, build) 键，6 个 build
@@ -38,6 +39,18 @@ Settings → Open DarkSword lab
 - 之后直接 return，跳过 TaskRop 注入 / sandbox token / keychain 等全部数据窃取模块
 
 成功判据：设备日志或 `/private/var/tmp/darksword-probe.txt` 里出现 `krw=ok kernelBase=...`。
+
+## 版本覆盖（对公开源码的核对）
+
+| 区间 | 链 | 状态 |
+|---|---|---|
+| iOS 13.0 – 17.2.1 | Coruna | 公开有完整阶段代码（BlackGarden 分析），不在本 bundle 里 |
+| 17.3 – 18.3 | — | 只有 kernel 段偏移（XNU 23/24 表），没有 RCE/沙盒段 |
+| iOS 18.4 – 18.6.2 | DarkSword | 本 bundle，probe 版 |
+| 18.6.3 – 18.7.2 | 仅路由标签 | 无对应 RCE 偏移表 |
+| iOS 26.x | C10 / GhostWave | 静态审计结论：不能用于真机（偏移被扰乱、CVE 已修） |
+
+公开路由（`lp-router.js`）写的就是：iOS 13–17 → Coruna，iOS 18 → DarkSword，iOS 19+ → C10。
 
 ## 没验证的
 
