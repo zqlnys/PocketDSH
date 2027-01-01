@@ -1,5 +1,10 @@
 # PocketDSH
 
+> [!IMPORTANT]
+> 受不可抗力因素影响，PocketDSH 的开发工作暂时暂停，恢复时间待定。
+>
+> Due to circumstances beyond our control, development of PocketDSH is temporarily on hold until further notice.
+
 以 **iPhone 本身为工作区** 的原生 iOS 编程 Agent App。参考 DSH 的任务/工具循环，但文件和执行都留在手机上。
 
 - 原生 SwiftUI，iOS 17+
